@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
 import logging
-from database.db_manager import Database
+from core.library_store import LibraryStore
 from gui.main_window import MainWindow
 from config import APP_NAME, APP_VERSION
 
@@ -13,7 +13,7 @@ class TrafficLawApp(tk.Tk):
         self.geometry("1280x820")
         self.minsize(1050,680)
         self.configure(bg="#F4F6FA")
-        self.db=Database()
+        self.db=LibraryStore(auto_load_docs=True)
         self.style=ttk.Style(self)
         try: self.style.theme_use("clam")
         except tk.TclError: pass

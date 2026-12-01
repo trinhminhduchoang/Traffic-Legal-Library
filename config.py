@@ -5,9 +5,10 @@ APP_NAME = "TrafficLaw Library"
 APP_VERSION = "1.1.0"
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
-PDF_DIR = DATA_DIR / "documents"
-DB_PATH = DATA_DIR / "trafficlaw.db"
+DOCS_DIR = DATA_DIR / "documents"
+PDF_DIR = DOCS_DIR
+LIBRARY_PATH = DATA_DIR / "library.json"
 
 # Create the storage directories when the application imports configuration.
-for folder in (DATA_DIR, PDF_DIR):
+for folder in (DATA_DIR, DOCS_DIR):
     folder.mkdir(parents=True, exist_ok=True)
