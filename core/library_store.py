@@ -1,4 +1,4 @@
-"""Simple in-memory library store persisted to JSON (no database required)."""
+"""In-memory library store backed by Python lists, explicit algorithms, and JSON."""
 from datetime import datetime
 import json
 import os
@@ -6,8 +6,13 @@ from pathlib import Path
 import re
 import tempfile
 
-from config import BASE_DIR, DOCS_DIR, LIBRARY_PATH
-from core.pdf_processor import (
+from config import BASE_DIR, DOCS_DIR, LIBRARY_PATH, ensure_directories
+from core.algorithms import (
+    binary_search_by_id,
+    build_inverted_index,
+    query_inverted_index,
+)
+from core.document_parser import (
     extract_document_number,
     extract_effective_date,
     extract_text_file,
@@ -67,6 +72,7 @@ def _extract_reference(query):
 
 
 def _make_excerpt(text, tokens, max_len=280):
+    """Build a short preview snippet centered near the first matched token."""
     raw = str(text or "").strip()
     if len(raw) <= max_len or not tokens:
         return raw[:max_len]
@@ -89,6 +95,7 @@ def _make_excerpt(text, tokens, max_len=280):
 
 
 def _atomic_write_json(target_path, payload):
+    """Persist JSON atomically via a temporary file to prevent partial writes."""
     target = Path(target_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
@@ -103,9 +110,10 @@ def _atomic_write_json(target_path, payload):
 
 
 class LibraryStore:
-    """Stores documents, pages, parsed units, topics, and saved results in Python lists + JSON."""
+    """Repository managing legal documents, parsed units, topics, and saved queries."""
 
     def __init__(self, path=LIBRARY_PATH, auto_load_docs=False):
+        ensure_directories()
         self.path = Path(path)
         self.documents_list = []
         self.pages_list = []
@@ -122,10 +130,10 @@ class LibraryStore:
             "search_history": 1,
             "saved_results": 1,
         }
-        self._doc_by_id = {}
-        self._unit_by_id = {}
-        self._search_cache_units = {}
-        self._search_cache_pages = {}
+        self._unit_tokens = {}
+        self._page_tokens = {}
+        self._unit_inverted_index = {}
+        self._page_inverted_index = {}
 
         self._load_or_initialize()
         if auto_load_docs and not self.documents_list:
@@ -160,6 +168,18 @@ class LibraryStore:
         except (OSError, TypeError, ValueError):
             return candidate
 
+    def get_document(self, doc_id):
+        """Find one document record in O(log n) using Binary Search."""
+        return binary_search_by_id(self.documents_list, doc_id)
+
+    def get_page(self, page_id):
+        """Find one page record in O(log n) using Binary Search."""
+        return binary_search_by_id(self.pages_list, page_id)
+
+    def get_unit(self, unit_id):
+        """Find one legal unit record in O(log n) using Binary Search."""
+        return binary_search_by_id(self.units_list, unit_id)
+
     def _seed_default_topics(self):
         existing = {topic["name"] for topic in self.topics_list}
         for name, description in DEFAULT_TOPICS:
@@ -169,15 +189,13 @@ class LibraryStore:
                     "name": name,
                     "description": description,
                 })
-        self.topics_list.sort(key=lambda item: item["name"])
+        self.topics_list = sorted(self.topics_list, key=lambda item: item["id"])
 
     def _rebuild_indexes(self):
-        self._doc_by_id = {doc["id"]: doc for doc in self.documents_list}
-        self._unit_by_id = {unit["id"]: unit for unit in self.units_list}
-
-        self._search_cache_units = {}
+        """Rebuild token caches and Inverted Indexes for fast keyword lookup."""
+        self._unit_tokens = {}
         for unit in self.units_list:
-            doc = self._doc_by_id.get(unit["document_id"], {})
+            doc = self.get_document(unit["document_id"]) or {}
             combined = " ".join(
                 str(v or "")
                 for v in (
@@ -192,51 +210,68 @@ class LibraryStore:
                 )
             )
             tokens = _tokenize(combined)
-            self._search_cache_units[unit["id"]] = (set(tokens), " " + " ".join(tokens) + " ")
+            self._unit_tokens[unit["id"]] = (set(tokens), " " + " ".join(tokens) + " ")
 
-        self._search_cache_pages = {}
+        self._page_tokens = {}
         for page in self.pages_list:
-            doc = self._doc_by_id.get(page["document_id"], {})
+            doc = self.get_document(page["document_id"]) or {}
             combined = " ".join(
                 str(v or "")
                 for v in (doc.get("title"), doc.get("document_number"), f"Trang {page['page_number']}", page.get("content"))
             )
             tokens = _tokenize(combined)
-            self._search_cache_pages[page["id"]] = (set(tokens), " " + " ".join(tokens) + " ")
+            self._page_tokens[page["id"]] = (set(tokens), " " + " ".join(tokens) + " ")
+
+        self._unit_inverted_index = build_inverted_index(
+            self.units_list, lambda unit: self._unit_tokens[unit["id"]][0]
+        )
+        self._page_inverted_index = build_inverted_index(
+            self.pages_list, lambda page: self._page_tokens[page["id"]][0]
+        )
 
     def _load_or_initialize(self):
         if self.path.is_file():
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-            self.documents_list = list(raw.get("documents", []))
+            self.documents_list = [
+                {**doc, "source_path": doc.get("source_path") or doc.get("pdf_path") or ""}
+                for doc in raw.get("documents", [])
+            ]
             self.pages_list = list(raw.get("pages", []))
             self.units_list = list(raw.get("legal_units", []))
             self.topics_list = list(raw.get("topics", []))
             self.unit_topics_list = list(raw.get("unit_topics", []))
             self.search_history_list = list(raw.get("search_history", []))
             self.saved_results_list = list(raw.get("saved_search_results", []))
-            saved_next = raw.get("next_ids", {})
-            collections = {
-                "documents": self.documents_list,
-                "pages": self.pages_list,
-                "units": self.units_list,
-                "topics": self.topics_list,
-                "search_history": self.search_history_list,
-                "saved_results": self.saved_results_list,
-            }
-            for key, items in collections.items():
-                max_id = max((int(item.get("id", 0)) for item in items), default=0)
-                self._next_ids[key] = max(int(saved_next.get(key, 1)), max_id + 1)
-            self._seed_default_topics()
-            self._rebuild_indexes()
-            return
+            self._sync_next_ids(raw.get("next_ids", {}))
+            self._sort_primary_lists()
+        else:
+            self._save()
 
         self._seed_default_topics()
         self._rebuild_indexes()
-        self._save()
+
+    def _sync_next_ids(self, saved_next):
+        collections = {
+            "documents": self.documents_list,
+            "pages": self.pages_list,
+            "units": self.units_list,
+            "topics": self.topics_list,
+            "search_history": self.search_history_list,
+            "saved_results": self.saved_results_list,
+        }
+        for key, items in collections.items():
+            max_id = max((int(item.get("id", 0)) for item in items), default=0)
+            self._next_ids[key] = max(int(saved_next.get(key, 1)), max_id + 1)
+
+    def _sort_primary_lists(self):
+        """Ensure ID-indexed lists remain ascending so Binary Search stays valid."""
+        self.documents_list = sorted(self.documents_list, key=lambda item: item["id"])
+        self.pages_list = sorted(self.pages_list, key=lambda item: item["id"])
+        self.units_list = sorted(self.units_list, key=lambda item: item["id"])
 
     def _save(self):
         payload = {
-            "format_version": 2,
+            "format_version": 3,
             "next_ids": dict(self._next_ids),
             "documents": self.documents_list,
             "pages": self.pages_list,
@@ -253,13 +288,14 @@ class LibraryStore:
     # ------------------------------------------------------------------
 
     def add_document(self, meta, path, pages):
+        """Store a new document and its extracted pages, then refresh indexes."""
         did = self._next_id("documents")
         self.documents_list.append({
             "id": did,
             "title": str(meta["title"]),
             "document_number": str(meta.get("number", "") or ""),
             "effective_date": str(meta.get("effective_date", "") or ""),
-            "pdf_path": self._normalize_source_path(path),
+            "source_path": self._normalize_source_path(path),
             "imported_at": _now_timestamp(),
         })
         for index, page_text in enumerate(pages, start=1):
@@ -274,6 +310,7 @@ class LibraryStore:
         return did
 
     def insert_units(self, did, units):
+        """Store parsed legal units and their automatic topic classifications."""
         inserted = 0
         seen_topics = {(item["legal_unit_id"], item["topic_id"]) for item in self.unit_topics_list}
         for unit in units:
@@ -304,6 +341,7 @@ class LibraryStore:
         return inserted
 
     def import_text_file(self, path):
+        """Read, parse, classify, and store a UTF-8 .txt legal document."""
         file_path = Path(path).expanduser().resolve()
         pages = extract_text_file(file_path)
         units, report = parse_legal_units(pages, return_report=True)
@@ -322,6 +360,7 @@ class LibraryStore:
         return {"document_id": did, "pages": len(pages), "units": unit_count, "report": report}
 
     def sync_documents_folder(self, folder=DOCS_DIR):
+        """Import any new .txt files found in data/documents."""
         docs_dir = Path(folder)
         if not docs_dir.is_dir():
             return 0
@@ -334,32 +373,33 @@ class LibraryStore:
         return imported
 
     def documents(self):
+        """Return documents sorted newest-first with their page counts."""
         page_counts = {}
         for page in self.pages_list:
             did = page["document_id"]
             page_counts[did] = page_counts.get(did, 0) + 1
-        return [
-            {**doc, "page_count": page_counts.get(doc["id"], 0)}
-            for doc in sorted(self.documents_list, key=lambda item: item["id"], reverse=True)
-        ]
+        rows = [{**doc, "page_count": page_counts.get(doc["id"], 0)} for doc in self.documents_list]
+        return sorted(rows, key=lambda item: item["id"], reverse=True)
 
     def document_units(self, document_id):
-        doc = self._doc_by_id.get(document_id)
+        """Return parsed units for one document in source order."""
+        doc = self.get_document(document_id)
         if not doc:
             return []
-        units = sorted((u for u in self.units_list if u["document_id"] == document_id), key=lambda item: item["id"])
+        units = [u for u in self.units_list if u["document_id"] == document_id]
         return [
             {
                 **unit,
                 "title": doc["title"],
                 "document_number": doc["document_number"],
-                "pdf_path": doc["pdf_path"],
+                "source_path": doc["source_path"],
             }
-            for unit in units
+            for unit in sorted(units, key=lambda item: item["id"])
         ]
 
     def delete_document(self, did):
-        if did not in self._doc_by_id:
+        """Remove a document and its related records without touching disk files."""
+        if self.get_document(did) is None:
             return 0
         unit_ids = {u["id"] for u in self.units_list if u["document_id"] == did}
         self.documents_list = [d for d in self.documents_list if d["id"] != did]
@@ -383,13 +423,12 @@ class LibraryStore:
 
     def document_pages_with_metadata(self, document_id):
         pages = [dict(p) for p in self.pages_list if p["document_id"] == document_id]
-        pages.sort(key=lambda item: item["page_number"])
-        return pages
+        return sorted(pages, key=lambda item: item["page_number"])
 
     def find_document_by_path(self, path):
         target = self._resolve_source_path(path)
-        for doc in sorted(self.documents_list, key=lambda item: item["id"], reverse=True):
-            if self._resolve_source_path(doc.get("pdf_path")) == target:
+        for doc in self.documents():
+            if self._resolve_source_path(doc.get("source_path")) == target:
                 return dict(doc)
         return None
 
@@ -401,30 +440,28 @@ class LibraryStore:
         counts = {}
         for link in self.unit_topics_list:
             counts.setdefault(link["topic_id"], set()).add(link["legal_unit_id"])
-        return [
-            {**topic, "unit_count": len(counts.get(topic["id"], ()))}
-            for topic in sorted(self.topics_list, key=lambda item: item["name"])
-        ]
+        rows = [{**topic, "unit_count": len(counts.get(topic["id"], ()))} for topic in self.topics_list]
+        return sorted(rows, key=lambda item: item["name"])
 
     def topic_units(self, topic_id):
-        unit_ids = [link["legal_unit_id"] for link in self.unit_topics_list if link["topic_id"] == topic_id]
         rows = []
-        for uid in unit_ids:
-            unit = self._unit_by_id.get(uid)
+        for link in self.unit_topics_list:
+            if link["topic_id"] != topic_id:
+                continue
+            unit = self.get_unit(link["legal_unit_id"])
             if not unit:
                 continue
-            doc = self._doc_by_id.get(unit["document_id"], {})
+            doc = self.get_document(unit["document_id"]) or {}
             rows.append({
                 **unit,
                 "title": doc.get("title", ""),
                 "document_number": doc.get("document_number", ""),
-                "pdf_path": doc.get("pdf_path", ""),
+                "source_path": doc.get("source_path", ""),
             })
-        rows.sort(key=lambda item: (-item["document_id"], item["id"]))
-        return rows
+        return sorted(rows, key=lambda item: (-item["document_id"], item["id"]))
 
     @staticmethod
-    def _matches_query(tokens, phrase_text, query_tokens, match_mode):
+    def _score_tokens(tokens, phrase_text, query_tokens, match_mode):
         if not query_tokens:
             return True, 0
         if match_mode == "phrase":
@@ -439,6 +476,97 @@ class LibraryStore:
         score = hits * 15 + (25 if (" " + " ".join(query_tokens) + " ") in phrase_text else 0)
         return True, score
 
+    @staticmethod
+    def _matches_reference(unit, refs):
+        if not refs:
+            return True
+        if "article" in refs:
+            art_num = re.sub(r"^điều\s*", "", unit["article"], flags=re.IGNORECASE).strip().lower()
+            if art_num != refs["article"].lower():
+                return False
+        if "clause" in refs and str(unit["clause"]).lower() != refs["clause"].lower():
+            return False
+        if "point" in refs and str(unit["point"]).lower() != refs["point"].lower():
+            return False
+        return True
+
+    def _build_search_row(self, entity_type, record, doc, query_tokens, score):
+        is_unit = entity_type == "unit"
+        return {
+            "entity_type": entity_type,
+            "entity_id": record["id"],
+            "document_id": record["document_id"],
+            "title": doc.get("title", ""),
+            "document_number": doc.get("document_number", ""),
+            "source_path": doc.get("source_path", ""),
+            "effective_date": doc.get("effective_date", ""),
+            "unit_type": record["unit_type"] if is_unit else "page",
+            "heading": record["heading"] if is_unit else f"Trang {record['page_number']}",
+            "chapter": record.get("chapter", "") if is_unit else "",
+            "article": record.get("article", "") if is_unit else "",
+            "clause": record.get("clause", "") if is_unit else "",
+            "point": record.get("point", "") if is_unit else "",
+            "content": record["content"],
+            "page_number": record["start_page"] if is_unit else record["page_number"],
+            "end_page": record["end_page"] if is_unit else record["page_number"],
+            "legal_role": record.get("legal_role", "") if is_unit else "",
+            "excerpt": _make_excerpt(record["content"], query_tokens),
+            "rank": -score,
+        }
+
+    def _search_units(self, query_tokens, refs, match_mode, document_id, topic_id, unit_type, legal_role):
+        candidate_ids = query_inverted_index(self._unit_inverted_index, query_tokens, match_mode)
+        if candidate_ids is None:
+            candidates = self.units_list
+        else:
+            candidates = [self.get_unit(uid) for uid in candidate_ids]
+
+        allowed_topic_units = None
+        if topic_id is not None:
+            tid = int(topic_id)
+            allowed_topic_units = {link["legal_unit_id"] for link in self.unit_topics_list if link["topic_id"] == tid}
+
+        matches = []
+        for unit in candidates:
+            if unit is None:
+                continue
+            if document_id is not None and unit["document_id"] != int(document_id):
+                continue
+            if unit_type and unit["unit_type"] != unit_type:
+                continue
+            if legal_role and unit["legal_role"] != legal_role:
+                continue
+            if allowed_topic_units is not None and unit["id"] not in allowed_topic_units:
+                continue
+            if not self._matches_reference(unit, refs):
+                continue
+            tokens, phrase_text = self._unit_tokens.get(unit["id"], (set(), ""))
+            matched, score = self._score_tokens(tokens, phrase_text, query_tokens, match_mode)
+            if not matched:
+                continue
+            doc = self.get_document(unit["document_id"]) or {}
+            matches.append(self._build_search_row("unit", unit, doc, query_tokens, score))
+        return sorted(
+            matches, key=lambda item: (item["rank"], -item["document_id"], item["page_number"], item["entity_id"])
+        )
+
+    def _search_pages(self, query_tokens, match_mode, document_id):
+        candidate_ids = query_inverted_index(self._page_inverted_index, query_tokens, match_mode)
+        candidates = self.pages_list if candidate_ids is None else [self.get_page(pid) for pid in candidate_ids]
+        matches = []
+        for page in candidates:
+            if page is None:
+                continue
+            if document_id is not None and page["document_id"] != int(document_id):
+                continue
+            tokens, phrase_text = self._page_tokens.get(page["id"], (set(), ""))
+            matched, score = self._score_tokens(tokens, phrase_text, query_tokens, match_mode)
+            if not matched:
+                continue
+            doc = self.get_document(page["document_id"]) or {}
+            matches.append(self._build_search_row("page", page, doc, query_tokens, score))
+        return sorted(matches, key=lambda item: (item["rank"], -item["document_id"], item["page_number"]))
+
     def search_advanced(
         self,
         query="",
@@ -449,6 +577,7 @@ class LibraryStore:
         legal_role=None,
         limit=100,
     ):
+        """Search legal units via Inverted Index + Merge Sort, falling back to pages."""
         query = (query or "").strip()
         if match_mode not in VALID_MATCH_MODES:
             raise ValueError("Chế độ khớp tìm kiếm không hợp lệ")
@@ -458,102 +587,15 @@ class LibraryStore:
         if not query_tokens and not refs and not (document_id or topic_id or unit_type or legal_role):
             return []
 
-        allowed_topic_units = None
-        if topic_id is not None:
-            tid = int(topic_id)
-            allowed_topic_units = {
-                link["legal_unit_id"] for link in self.unit_topics_list if link["topic_id"] == tid
-            }
-
-        unit_matches = []
-        for unit in self.units_list:
-            if document_id is not None and unit["document_id"] != int(document_id):
-                continue
-            if unit_type and unit["unit_type"] != unit_type:
-                continue
-            if legal_role and unit["legal_role"] != legal_role:
-                continue
-            if allowed_topic_units is not None and unit["id"] not in allowed_topic_units:
-                continue
-            if refs:
-                if "article" in refs:
-                    art_num = re.sub(r"^điều\s*", "", unit["article"], flags=re.IGNORECASE).strip().lower()
-                    if art_num != refs["article"].lower():
-                        continue
-                if "clause" in refs and str(unit["clause"]).lower() != refs["clause"].lower():
-                    continue
-                if "point" in refs and str(unit["point"]).lower() != refs["point"].lower():
-                    continue
-
-            tokens, phrase_text = self._search_cache_units.get(unit["id"], (set(), ""))
-            matched, score = self._matches_query(tokens, phrase_text, query_tokens, match_mode)
-            if not matched:
-                continue
-
-            doc = self._doc_by_id.get(unit["document_id"], {})
-            unit_matches.append({
-                "entity_type": "unit",
-                "entity_id": unit["id"],
-                "document_id": unit["document_id"],
-                "title": doc.get("title", ""),
-                "document_number": doc.get("document_number", ""),
-                "pdf_path": doc.get("pdf_path", ""),
-                "effective_date": doc.get("effective_date", ""),
-                "unit_type": unit["unit_type"],
-                "heading": unit["heading"],
-                "chapter": unit["chapter"],
-                "article": unit["article"],
-                "clause": unit["clause"],
-                "point": unit["point"],
-                "content": unit["content"],
-                "page_number": unit["start_page"],
-                "end_page": unit["end_page"],
-                "legal_role": unit["legal_role"],
-                "excerpt": _make_excerpt(unit["content"], query_tokens),
-                "rank": -score,
-            })
-
+        unit_matches = self._search_units(
+            query_tokens, refs, match_mode, document_id, topic_id, unit_type, legal_role
+        )
         if unit_matches:
-            unit_matches.sort(key=lambda item: (item["rank"], -item["document_id"], item["page_number"], item["entity_id"]))
             return unit_matches[:limit]
 
         if topic_id or unit_type or legal_role or refs:
             return []
-
-        page_matches = []
-        for page in self.pages_list:
-            if document_id is not None and page["document_id"] != int(document_id):
-                continue
-            tokens, phrase_text = self._search_cache_pages.get(page["id"], (set(), ""))
-            matched, score = self._matches_query(tokens, phrase_text, query_tokens, match_mode)
-            if not matched:
-                continue
-
-            doc = self._doc_by_id.get(page["document_id"], {})
-            page_matches.append({
-                "entity_type": "page",
-                "entity_id": page["id"],
-                "document_id": page["document_id"],
-                "title": doc.get("title", ""),
-                "document_number": doc.get("document_number", ""),
-                "pdf_path": doc.get("pdf_path", ""),
-                "effective_date": doc.get("effective_date", ""),
-                "unit_type": "page",
-                "heading": f"Trang {page['page_number']}",
-                "chapter": "",
-                "article": "",
-                "clause": "",
-                "point": "",
-                "content": page["content"],
-                "page_number": page["page_number"],
-                "end_page": page["page_number"],
-                "legal_role": "",
-                "excerpt": _make_excerpt(page["content"], query_tokens),
-                "rank": -score,
-            })
-
-        page_matches.sort(key=lambda item: (item["rank"], -item["document_id"], item["page_number"]))
-        return page_matches[:limit]
+        return self._search_pages(query_tokens, match_mode, document_id)[:limit]
 
     def add_search_history(self, query, match_mode="all"):
         query = str(query or "").strip()
@@ -614,13 +656,13 @@ class LibraryStore:
     def saved_search_results(self):
         rows = []
         for item in self.saved_results_list:
-            doc = self._doc_by_id.get(item["document_id"], {})
-            unit = self._unit_by_id.get(item.get("unit_id")) or {}
+            doc = self.get_document(item["document_id"]) or {}
+            unit = self.get_unit(item.get("unit_id")) or {}
             rows.append({
                 **item,
                 "title": doc.get("title", ""),
                 "document_number": doc.get("document_number", ""),
-                "pdf_path": doc.get("pdf_path", ""),
+                "source_path": doc.get("source_path", ""),
                 "article": unit.get("article"),
                 "clause": unit.get("clause"),
                 "point": unit.get("point"),

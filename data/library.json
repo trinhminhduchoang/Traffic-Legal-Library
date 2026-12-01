@@ -1,11 +1,11 @@
 {
-  "format_version": 2,
+  "format_version": 3,
   "next_ids": {
     "documents": 4,
     "pages": 200,
     "units": 2350,
     "topics": 10,
-    "search_history": 6,
+    "search_history": 2,
     "saved_results": 1
   },
   "documents": [
@@ -14,24 +14,24 @@
       "title": "168-nd-cp",
       "document_number": "168/2024/NĐ-CP",
       "effective_date": "2025-01-01",
-      "pdf_path": "data/documents/168-nd-cp.txt",
-      "imported_at": "2026-12-01 18:07:00"
+      "source_path": "data/documents/168-nd-cp.txt",
+      "imported_at": "2026-12-01 18:49:47"
     },
     {
       "id": 2,
       "title": "238-ndcp",
       "document_number": "238/2026/NĐ-CP",
       "effective_date": "2028-01-01",
-      "pdf_path": "data/documents/238-ndcp.txt",
-      "imported_at": "2026-12-01 18:07:00"
+      "source_path": "data/documents/238-ndcp.txt",
+      "imported_at": "2026-12-01 18:49:47"
     },
     {
       "id": 3,
       "title": "55-vbhn-vpqh",
       "document_number": "",
       "effective_date": "",
-      "pdf_path": "data/documents/55-vbhn-vpqh.txt",
-      "imported_at": "2026-12-01 18:07:00"
+      "source_path": "data/documents/55-vbhn-vpqh.txt",
+      "imported_at": "2026-12-01 18:49:48"
     }
   ],
   "pages": [
@@ -37275,19 +37275,6 @@
       "topic_id": 2
     }
   ],
-  "search_history": [
-    {
-      "id": 5,
-      "query": "tín hiệu đèn đỏ",
-      "match_mode": "all",
-      "searched_at": "2026-12-01 18:37:12"
-    },
-    {
-      "id": 4,
-      "query": "nồng độ cồn",
-      "match_mode": "all",
-      "searched_at": "2026-12-01 18:37:09"
-    }
-  ],
+  "search_history": [],
   "saved_search_results": []
 }

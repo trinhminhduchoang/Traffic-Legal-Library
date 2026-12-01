@@ -17,7 +17,7 @@ class DocumentRecord:
     title: str
     document_number: str = ""
     effective_date: str = ""
-    pdf_path: str = ""
+    source_path: str = ""
 
     @classmethod
     def from_row(cls, row):
@@ -26,7 +26,7 @@ class DocumentRecord:
             title=row["title"],
             document_number=row.get("document_number") or "",
             effective_date=row.get("effective_date") or "",
-            pdf_path=row.get("pdf_path") or "",
+            source_path=row.get("source_path") or row.get("pdf_path") or "",
         )
 
 

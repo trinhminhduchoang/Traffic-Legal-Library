@@ -5,15 +5,16 @@ TrafficLaw Library là ứng dụng desktop gọn nhẹ chạy hoàn toàn bằn
 ## Cấu trúc dự án
 
 - `main.py`: điểm khởi chạy ứng dụng.
-- `config.py`: cấu hình đường dẫn và thông tin phiên bản.
+- `config.py`: cấu hình đường dẫn và hàm `ensure_directories()`.
 - `run.bat`: tệp chạy nhanh chỉ bằng một lần nhấp đúp trên Windows.
 - `core/`:
   - `models.py`: kiểu dữ liệu `UnitType`, `DocumentRecord`, `LegalUnitRecord`.
-  - `pdf_processor.py`: đọc tệp văn bản `.txt` theo từng trang và tách cấu trúc `Chương → Điều → Khoản → Điểm`.
+  - `algorithms.py`: thuật toán tìm kiếm nhị phân (`binary_search_by_id`) và chỉ mục đảo (`build_inverted_index`, `query_inverted_index`).
+  - `document_parser.py`: đọc tệp văn bản `.txt` theo từng trang và tách cấu trúc `Chương → Điều → Khoản → Điểm`.
   - `topic_classifier.py`: phân loại chủ đề và vai trò pháp lý theo từ khóa.
   - `simple_query.py`: ánh xạ tình huống thường gặp và chuẩn hóa tiếng Việt không dấu.
-  - `library_store.py`: lưu danh sách văn bản, trang, đơn vị pháp lý, lịch sử tra cứu và kết quả đã lưu bằng JSON (`data/library.json`).
-- `gui/`: giao diện `Tkinter` (`app.py`, `main_window.py`).
+  - `library_store.py`: lớp `LibraryStore` lưu trữ danh sách văn bản, trang, đơn vị pháp lý, lịch sử tra cứu và kết quả đã lưu bằng JSON (`data/library.json`).
+- `gui/`: giao diện `Tkinter` (`app.py` với `TrafficLawApp`, `main_window.py` với `MainWindow`).
 - `data/documents/`: chứa các văn bản luật/nghị định dạng `.txt` (`55-vbhn-vpqh.txt`, `168-nd-cp.txt`, `238-ndcp.txt`).
 
 ## Yêu cầu & Cách chạy
