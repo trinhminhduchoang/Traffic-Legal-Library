@@ -1,26 +1,16 @@
-"""In-memory library store backed by Python lists, explicit algorithms, and JSON."""
-from datetime import datetime
+"""In-memory library store loaded from a single JSON source (data/library.json)."""
 import json
-import os
 from pathlib import Path
 import re
-import tempfile
 
-from config import BASE_DIR, DOCS_DIR, LIBRARY_PATH, ensure_directories
+from config import BASE_DIR, LIBRARY_PATH, ensure_directories
 from core.algorithms import (
     binary_search_by_id,
     build_inverted_index,
     merge_sort,
     query_inverted_index,
 )
-from core.document_parser import (
-    extract_document_number,
-    extract_effective_date,
-    extract_text_file,
-    parse_legal_units,
-)
 from core.simple_query import normalize_text
-from core.topic_classifier import classify_units
 
 DEFAULT_TOPICS = (
     ("Alcohol limits", "Quy định về nồng độ cồn đối với người điều khiển phương tiện."),
@@ -35,11 +25,6 @@ DEFAULT_TOPICS = (
 )
 
 VALID_MATCH_MODES = ("all", "any", "phrase")
-
-
-def _now_timestamp():
-    """Return the current local timestamp formatted as YYYY-MM-DD HH:MM:SS."""
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _tokenize(value):
@@ -97,26 +82,11 @@ def _make_excerpt(text, tokens, max_len=280):
     return snippet
 
 
-def _atomic_write_json(target_path, payload):
-    """Persist JSON atomically via a temporary file to prevent partial writes."""
-    target = Path(target_path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
-    os.close(fd)
-    tmp_path = Path(tmp_name)
-    try:
-        tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp_path, target)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
-
 class LibraryStore:
-    """Repository managing legal documents, parsed units, topics, and saved queries."""
+    """Read-only repository loading legal documents, units, and topics from JSON."""
 
-    def __init__(self, path=LIBRARY_PATH, auto_load_docs=False):
-        """Initialize in-memory lists, load JSON data if present, and build search indexes."""
+    def __init__(self, path=LIBRARY_PATH):
+        """Load JSON data into Python lists and build inverted search indexes."""
         ensure_directories()
         self.path = Path(path)
         self.documents_list = []
@@ -124,38 +94,12 @@ class LibraryStore:
         self.units_list = []
         self.topics_list = []
         self.unit_topics_list = []
-        self._next_ids = {
-            "documents": 1,
-            "pages": 1,
-            "units": 1,
-            "topics": 1,
-        }
         self._unit_tokens = {}
         self._page_tokens = {}
         self._unit_inverted_index = {}
         self._page_inverted_index = {}
 
-        self._load_or_initialize()
-        if auto_load_docs and not self.documents_list:
-            self.sync_documents_folder()
-
-    def _next_id(self, name):
-        """Generate and increment the next integer ID for a collection."""
-        value = int(self._next_ids.get(name, 1))
-        self._next_ids[name] = value + 1
-        return value
-
-    @staticmethod
-    def _normalize_source_path(path):
-        """Convert a file path to a normalized POSIX-style string."""
-        try:
-            resolved = Path(path).expanduser().resolve()
-            try:
-                return resolved.relative_to(BASE_DIR.resolve()).as_posix()
-            except ValueError:
-                return str(resolved)
-        except (OSError, TypeError, ValueError):
-            return str(path)
+        self._load_from_json()
 
     @staticmethod
     def _resolve_source_path(stored_path):
@@ -186,13 +130,15 @@ class LibraryStore:
     def _seed_default_topics(self):
         """Ensure the 9 default traffic law topics exist in topics_list."""
         existing = {topic["name"] for topic in self.topics_list}
+        next_tid = max((int(t.get("id", 0)) for t in self.topics_list), default=0) + 1
         for name, description in DEFAULT_TOPICS:
             if name not in existing:
                 self.topics_list.append({
-                    "id": self._next_id("topics"),
+                    "id": next_tid,
                     "name": name,
                     "description": description,
                 })
+                next_tid += 1
         self.topics_list = sorted(self.topics_list, key=lambda item: item["id"])
 
     def _rebuild_indexes(self):
@@ -233,8 +179,8 @@ class LibraryStore:
             self.pages_list, lambda page: self._page_tokens[page["id"]][0]
         )
 
-    def _load_or_initialize(self):
-        """Load library data from JSON or initialize a new store file."""
+    def _load_from_json(self):
+        """Load library data strictly from the JSON file and build search indexes."""
         if self.path.is_file():
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             self.documents_list = [
@@ -245,133 +191,16 @@ class LibraryStore:
             self.units_list = list(raw.get("legal_units", []))
             self.topics_list = list(raw.get("topics", []))
             self.unit_topics_list = list(raw.get("unit_topics", []))
-            self._sync_next_ids(raw.get("next_ids", {}))
             self._sort_primary_lists()
-        else:
-            self._save()
 
         self._seed_default_topics()
         self._rebuild_indexes()
-
-    def _sync_next_ids(self, saved_next):
-        """Synchronize auto-increment ID counters with existing records."""
-        collections = {
-            "documents": self.documents_list,
-            "pages": self.pages_list,
-            "units": self.units_list,
-            "topics": self.topics_list,
-        }
-        for key, items in collections.items():
-            max_id = max((int(item.get("id", 0)) for item in items), default=0)
-            self._next_ids[key] = max(int(saved_next.get(key, 1)), max_id + 1)
 
     def _sort_primary_lists(self):
         """Ensure ID-indexed lists remain ascending via Merge Sort so Binary Search stays valid."""
         self.documents_list = merge_sort(self.documents_list, key=lambda item: item["id"])
         self.pages_list = merge_sort(self.pages_list, key=lambda item: item["id"])
         self.units_list = merge_sort(self.units_list, key=lambda item: item["id"])
-
-    def _save(self):
-        """Persist all library collections atomically to the JSON file."""
-        payload = {
-            "format_version": 3,
-            "next_ids": dict(self._next_ids),
-            "documents": self.documents_list,
-            "pages": self.pages_list,
-            "legal_units": self.units_list,
-            "topics": self.topics_list,
-            "unit_topics": self.unit_topics_list,
-        }
-        _atomic_write_json(self.path, payload)
-
-    # ------------------------------------------------------------------
-    # Document management
-    # ------------------------------------------------------------------
-
-    def add_document(self, meta, path, pages):
-        """Store a new document and its extracted pages, then refresh indexes."""
-        did = self._next_id("documents")
-        self.documents_list.append({
-            "id": did,
-            "title": str(meta["title"]),
-            "document_number": str(meta.get("number", "") or ""),
-            "effective_date": str(meta.get("effective_date", "") or ""),
-            "source_path": self._normalize_source_path(path),
-            "imported_at": _now_timestamp(),
-        })
-        for index, page_text in enumerate(pages, start=1):
-            self.pages_list.append({
-                "id": self._next_id("pages"),
-                "document_id": did,
-                "page_number": index,
-                "content": str(page_text or ""),
-            })
-        self._rebuild_indexes()
-        self._save()
-        return did
-
-    def insert_units(self, did, units):
-        """Store parsed legal units and their automatic topic classifications."""
-        inserted = 0
-        seen_topics = {(item["legal_unit_id"], item["topic_id"]) for item in self.unit_topics_list}
-        for unit in units:
-            start_page = int(unit.get("page", 1) or 1)
-            end_page = int(unit.get("end_page", start_page) or start_page)
-            uid = self._next_id("units")
-            self.units_list.append({
-                "id": uid,
-                "document_id": did,
-                "chapter": unit.get("chapter", ""),
-                "article": unit.get("article", ""),
-                "clause": unit.get("clause", ""),
-                "point": unit.get("point", ""),
-                "heading": unit.get("heading", ""),
-                "content": unit.get("content", ""),
-                "start_page": start_page,
-                "end_page": end_page,
-                "unit_type": unit.get("unit_type", "article"),
-                "legal_role": unit.get("legal_role", "General rule / review"),
-            })
-            inserted += 1
-            for topic_id in unit.get("topics", []):
-                if (uid, topic_id) not in seen_topics:
-                    self.unit_topics_list.append({"legal_unit_id": uid, "topic_id": topic_id})
-                    seen_topics.add((uid, topic_id))
-        self._rebuild_indexes()
-        self._save()
-        return inserted
-
-    def import_text_file(self, path):
-        """Read, parse, classify, and store a UTF-8 .txt legal document."""
-        file_path = Path(path).expanduser().resolve()
-        pages = extract_text_file(file_path)
-        units, report = parse_legal_units(pages, return_report=True)
-        units = classify_units(units, self.topics())
-        meta = {
-            "title": file_path.stem,
-            "number": extract_document_number(pages[0]),
-            "effective_date": extract_effective_date("\n".join(pages)),
-        }
-        did = self.add_document(meta, str(file_path), pages)
-        try:
-            unit_count = self.insert_units(did, units)
-        except Exception:
-            self.delete_document(did)
-            raise
-        return {"document_id": did, "pages": len(pages), "units": unit_count, "report": report}
-
-    def sync_documents_folder(self, folder=DOCS_DIR):
-        """Import any new .txt files found in data/documents."""
-        docs_dir = Path(folder)
-        if not docs_dir.is_dir():
-            return 0
-        imported = 0
-        for file_path in sorted(docs_dir.glob("*.txt")):
-            if self.find_document_by_path(file_path):
-                continue
-            self.import_text_file(file_path)
-            imported += 1
-        return imported
 
     def documents(self):
         """Return documents sorted newest-first with their page counts."""

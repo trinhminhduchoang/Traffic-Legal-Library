@@ -19,7 +19,7 @@ class TrafficLawApp(tk.Tk):
         self.geometry("1280x820")
         self.minsize(1050, 680)
         self.configure(bg="#F4F6FA")
-        self.library = LibraryStore(auto_load_docs=True)
+        self.library = LibraryStore()
         self._configure_styles()
         MainWindow(self, self.library).pack(fill="both", expand=True)
 

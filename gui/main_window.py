@@ -1,11 +1,9 @@
 """Main Tkinter presentation layer for reading and searching Vietnamese traffic law documents."""
-from pathlib import Path
 import re
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from config import APP_VERSION, BASE_DIR
-from core.document_parser import extract_text_file
+from config import APP_VERSION
 from core.models import DocumentRecord, LegalUnitRecord
 from core.simple_query import SCENARIOS, resolve_simple_query
 
@@ -1029,7 +1027,7 @@ class MainWindow(ttk.Frame):
         self.render_page()
 
     def _load_reader_pages(self, path, title, document_id):
-        """Load document pages from the store or fallback text file."""
+        """Load document pages strictly from the JSON library store."""
         pages_rows = self.library.document_pages_with_metadata(document_id) if document_id is not None else []
         if not pages_rows and path:
             existing = self.library.find_document_by_path(path)
@@ -1041,17 +1039,7 @@ class MainWindow(ttk.Frame):
                 pages_rows = self.library.document_pages_with_metadata(matched_doc["id"])
         if pages_rows:
             return [row["content"] for row in pages_rows]
-
-        if path:
-            candidate = Path(str(path)).expanduser()
-            source_file = (BASE_DIR / candidate).resolve() if not candidate.is_absolute() else candidate
-            if source_file.is_file():
-                try:
-                    return extract_text_file(source_file)
-                except Exception as exc:
-                    messagebox.showerror("Lỗi đọc văn bản", str(exc), parent=self)
-                    return None
-        messagebox.showerror("Không tìm thấy nội dung", "Không tìm thấy dữ liệu trang hoặc tệp nguồn.", parent=self)
+        messagebox.showerror("Không tìm thấy nội dung", "Không tìm thấy dữ liệu trang trong thư viện JSON.", parent=self)
         return None
 
     def render_page(self):
