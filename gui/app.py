@@ -12,6 +12,7 @@ class TrafficLawApp(tk.Tk):
     """Main desktop application window coordinating LibraryStore and MainWindow."""
 
     def __init__(self):
+        """Initialize the root Tk window, data store, and main interface."""
         super().__init__()
         self.title(f"{APP_NAME} v{APP_VERSION} - Thư viện Luật Giao thông")
         self.report_callback_exception = self._report_callback_exception
@@ -23,6 +24,7 @@ class TrafficLawApp(tk.Tk):
         MainWindow(self, self.library).pack(fill="both", expand=True)
 
     def _configure_styles(self):
+        """Apply ttk widget styling (Treeview, Buttons, Entries, Comboboxes)."""
         self.style = ttk.Style(self)
         try:
             self.style.theme_use("clam")

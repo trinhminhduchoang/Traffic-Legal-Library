@@ -49,6 +49,7 @@ SCENARIOS = [
 
 
 def normalize_text(value):
+    """Fold Vietnamese diacritics and normalize whitespace for matching."""
     text = unicodedata.normalize("NFKD", str(value))
     text = "".join(char for char in text if not unicodedata.combining(char))
     return " ".join(text.lower().replace("đ", "d").replace("Đ", "d").split())

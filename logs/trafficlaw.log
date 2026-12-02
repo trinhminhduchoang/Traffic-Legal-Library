@@ -1,0 +1,15 @@
+2026-12-02 12:41:47,679 | ERROR | root | Unhandled interface error
+Traceback (most recent call last):
+  File "C:\Users\admin\AppData\Local\Programs\Python\Python313\Lib\tkinter\__init__.py", line 2100, in __call__
+    return self.func(*args)
+           ~~~~~~~~~^^^^^^^
+  File "d:\COS10009\TrafficLaw_Library_v1.1\gui\main_window.py", line 382, in <lambda>
+    ttk.Button(toolbar, text="Đọc văn bản", command=lambda: self._open_selected_document(tree, docs)).pack(side="left")
+                                                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^
+  File "d:\COS10009\TrafficLaw_Library_v1.1\gui\main_window.py", line 440, in _open_selected_document
+    self.open_reader(doc["source_path"], doc["title"], 1, document_id=doc["id"])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "d:\COS10009\TrafficLaw_Library_v1.1\gui\main_window.py", line 1091, in open_reader
+    self.reader_font_size = max(10, self.reading_font_size)
+                                    ^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'MainWindow' object has no attribute 'reading_font_size'. Did you mean: 'reader_font_size'?

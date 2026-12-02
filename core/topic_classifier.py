@@ -22,6 +22,7 @@ ROLE_PATTERNS = [
 ]
 
 def infer_legal_role(text):
+    """Infer the legal role (Prohibition, Obligation, etc.) from Vietnamese text."""
     s = re.sub(r"\s+", " ", text.lower())
     for role, pattern in ROLE_PATTERNS:
         if re.search(pattern, s):

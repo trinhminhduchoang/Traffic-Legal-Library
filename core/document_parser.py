@@ -90,6 +90,7 @@ def extract_text_file(path):
 
 
 def _is_amendment_footnote(line):
+    """Return True if a line looks like a numbered amendment footnote."""
     match = FOOTNOTE_RE.match(line)
     return bool(match and AMENDMENT_HINT_RE.search(match.group(2)))
 

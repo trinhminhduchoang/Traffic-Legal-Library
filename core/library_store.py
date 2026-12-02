@@ -10,6 +10,7 @@ from config import BASE_DIR, DOCS_DIR, LIBRARY_PATH, ensure_directories
 from core.algorithms import (
     binary_search_by_id,
     build_inverted_index,
+    merge_sort,
     query_inverted_index,
 )
 from core.document_parser import (
@@ -37,10 +38,12 @@ VALID_MATCH_MODES = ("all", "any", "phrase")
 
 
 def _now_timestamp():
+    """Return the current local timestamp formatted as YYYY-MM-DD HH:MM:SS."""
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _tokenize(value):
+    """Tokenize normalized text into lowercase alphanumeric words."""
     return re.findall(r"[\w]+", normalize_text(value), flags=re.UNICODE)
 
 
@@ -113,6 +116,7 @@ class LibraryStore:
     """Repository managing legal documents, parsed units, topics, and saved queries."""
 
     def __init__(self, path=LIBRARY_PATH, auto_load_docs=False):
+        """Initialize in-memory lists, load JSON data if present, and build search indexes."""
         ensure_directories()
         self.path = Path(path)
         self.documents_list = []
@@ -120,15 +124,11 @@ class LibraryStore:
         self.units_list = []
         self.topics_list = []
         self.unit_topics_list = []
-        self.search_history_list = []
-        self.saved_results_list = []
         self._next_ids = {
             "documents": 1,
             "pages": 1,
             "units": 1,
             "topics": 1,
-            "search_history": 1,
-            "saved_results": 1,
         }
         self._unit_tokens = {}
         self._page_tokens = {}
@@ -140,12 +140,14 @@ class LibraryStore:
             self.sync_documents_folder()
 
     def _next_id(self, name):
+        """Generate and increment the next integer ID for a collection."""
         value = int(self._next_ids.get(name, 1))
         self._next_ids[name] = value + 1
         return value
 
     @staticmethod
     def _normalize_source_path(path):
+        """Convert a file path to a normalized POSIX-style string."""
         try:
             resolved = Path(path).expanduser().resolve()
             try:
@@ -157,6 +159,7 @@ class LibraryStore:
 
     @staticmethod
     def _resolve_source_path(stored_path):
+        """Resolve a stored relative or absolute path against BASE_DIR."""
         raw = str(stored_path or "")
         if not raw:
             return Path("")
@@ -181,6 +184,7 @@ class LibraryStore:
         return binary_search_by_id(self.units_list, unit_id)
 
     def _seed_default_topics(self):
+        """Ensure the 9 default traffic law topics exist in topics_list."""
         existing = {topic["name"] for topic in self.topics_list}
         for name, description in DEFAULT_TOPICS:
             if name not in existing:
@@ -230,6 +234,7 @@ class LibraryStore:
         )
 
     def _load_or_initialize(self):
+        """Load library data from JSON or initialize a new store file."""
         if self.path.is_file():
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             self.documents_list = [
@@ -240,8 +245,6 @@ class LibraryStore:
             self.units_list = list(raw.get("legal_units", []))
             self.topics_list = list(raw.get("topics", []))
             self.unit_topics_list = list(raw.get("unit_topics", []))
-            self.search_history_list = list(raw.get("search_history", []))
-            self.saved_results_list = list(raw.get("saved_search_results", []))
             self._sync_next_ids(raw.get("next_ids", {}))
             self._sort_primary_lists()
         else:
@@ -251,25 +254,25 @@ class LibraryStore:
         self._rebuild_indexes()
 
     def _sync_next_ids(self, saved_next):
+        """Synchronize auto-increment ID counters with existing records."""
         collections = {
             "documents": self.documents_list,
             "pages": self.pages_list,
             "units": self.units_list,
             "topics": self.topics_list,
-            "search_history": self.search_history_list,
-            "saved_results": self.saved_results_list,
         }
         for key, items in collections.items():
             max_id = max((int(item.get("id", 0)) for item in items), default=0)
             self._next_ids[key] = max(int(saved_next.get(key, 1)), max_id + 1)
 
     def _sort_primary_lists(self):
-        """Ensure ID-indexed lists remain ascending so Binary Search stays valid."""
-        self.documents_list = sorted(self.documents_list, key=lambda item: item["id"])
-        self.pages_list = sorted(self.pages_list, key=lambda item: item["id"])
-        self.units_list = sorted(self.units_list, key=lambda item: item["id"])
+        """Ensure ID-indexed lists remain ascending via Merge Sort so Binary Search stays valid."""
+        self.documents_list = merge_sort(self.documents_list, key=lambda item: item["id"])
+        self.pages_list = merge_sort(self.pages_list, key=lambda item: item["id"])
+        self.units_list = merge_sort(self.units_list, key=lambda item: item["id"])
 
     def _save(self):
+        """Persist all library collections atomically to the JSON file."""
         payload = {
             "format_version": 3,
             "next_ids": dict(self._next_ids),
@@ -278,8 +281,6 @@ class LibraryStore:
             "legal_units": self.units_list,
             "topics": self.topics_list,
             "unit_topics": self.unit_topics_list,
-            "search_history": self.search_history_list,
-            "saved_search_results": self.saved_results_list,
         }
         _atomic_write_json(self.path, payload)
 
@@ -397,23 +398,8 @@ class LibraryStore:
             for unit in sorted(units, key=lambda item: item["id"])
         ]
 
-    def delete_document(self, did):
-        """Remove a document and its related records without touching disk files."""
-        if self.get_document(did) is None:
-            return 0
-        unit_ids = {u["id"] for u in self.units_list if u["document_id"] == did}
-        self.documents_list = [d for d in self.documents_list if d["id"] != did]
-        self.pages_list = [p for p in self.pages_list if p["document_id"] != did]
-        self.units_list = [u for u in self.units_list if u["document_id"] != did]
-        self.unit_topics_list = [ut for ut in self.unit_topics_list if ut["legal_unit_id"] not in unit_ids]
-        self.saved_results_list = [
-            sr for sr in self.saved_results_list if sr["document_id"] != did and sr.get("unit_id") not in unit_ids
-        ]
-        self._rebuild_indexes()
-        self._save()
-        return 1
-
     def counts(self):
+        """Return a summary dictionary of document, page, unit, and topic counts."""
         return {
             "documents": len(self.documents_list),
             "pages": len(self.pages_list),
@@ -422,10 +408,12 @@ class LibraryStore:
         }
 
     def document_pages_with_metadata(self, document_id):
+        """Return all pages for a document sorted by page_number."""
         pages = [dict(p) for p in self.pages_list if p["document_id"] == document_id]
         return sorted(pages, key=lambda item: item["page_number"])
 
     def find_document_by_path(self, path):
+        """Find a document record matching the given normalized source path."""
         target = self._resolve_source_path(path)
         for doc in self.documents():
             if self._resolve_source_path(doc.get("source_path")) == target:
@@ -437,6 +425,7 @@ class LibraryStore:
     # ------------------------------------------------------------------
 
     def topics(self):
+        """Return all topics sorted alphabetically by name."""
         counts = {}
         for link in self.unit_topics_list:
             counts.setdefault(link["topic_id"], set()).add(link["legal_unit_id"])
@@ -444,6 +433,7 @@ class LibraryStore:
         return sorted(rows, key=lambda item: item["name"])
 
     def topic_units(self, topic_id):
+        """Return all legal units linked to a given topic ID."""
         rows = []
         for link in self.unit_topics_list:
             if link["topic_id"] != topic_id:
@@ -462,6 +452,7 @@ class LibraryStore:
 
     @staticmethod
     def _score_tokens(tokens, phrase_text, query_tokens, match_mode):
+        """Check token/phrase match and compute a relevance rank score."""
         if not query_tokens:
             return True, 0
         if match_mode == "phrase":
@@ -478,6 +469,7 @@ class LibraryStore:
 
     @staticmethod
     def _matches_reference(unit, refs):
+        """Return True if a legal unit matches extracted Article/Clause/Point coordinates."""
         if not refs:
             return True
         if "article" in refs:
@@ -491,6 +483,7 @@ class LibraryStore:
         return True
 
     def _build_search_row(self, entity_type, record, doc, query_tokens, score):
+        """Format a matched unit or page record into a search result dictionary."""
         is_unit = entity_type == "unit"
         return {
             "entity_type": entity_type,
@@ -515,6 +508,7 @@ class LibraryStore:
         }
 
     def _search_units(self, query_tokens, refs, match_mode, document_id, topic_id, unit_type, legal_role):
+        """Search parsed legal units using the inverted index and Merge Sort."""
         candidate_ids = query_inverted_index(self._unit_inverted_index, query_tokens, match_mode)
         if candidate_ids is None:
             candidates = self.units_list
@@ -546,11 +540,12 @@ class LibraryStore:
                 continue
             doc = self.get_document(unit["document_id"]) or {}
             matches.append(self._build_search_row("unit", unit, doc, query_tokens, score))
-        return sorted(
+        return merge_sort(
             matches, key=lambda item: (item["rank"], -item["document_id"], item["page_number"], item["entity_id"])
         )
 
     def _search_pages(self, query_tokens, match_mode, document_id):
+        """Fallback search across raw pages using the inverted index and Merge Sort."""
         candidate_ids = query_inverted_index(self._page_inverted_index, query_tokens, match_mode)
         candidates = self.pages_list if candidate_ids is None else [self.get_page(pid) for pid in candidate_ids]
         matches = []
@@ -565,7 +560,7 @@ class LibraryStore:
                 continue
             doc = self.get_document(page["document_id"]) or {}
             matches.append(self._build_search_row("page", page, doc, query_tokens, score))
-        return sorted(matches, key=lambda item: (item["rank"], -item["document_id"], item["page_number"]))
+        return merge_sort(matches, key=lambda item: (item["rank"], -item["document_id"], item["page_number"]))
 
     def search_advanced(
         self,
@@ -596,84 +591,3 @@ class LibraryStore:
         if topic_id or unit_type or legal_role or refs:
             return []
         return self._search_pages(query_tokens, match_mode, document_id)[:limit]
-
-    def add_search_history(self, query, match_mode="all"):
-        query = str(query or "").strip()
-        if not query:
-            return 0
-        if match_mode not in VALID_MATCH_MODES:
-            raise ValueError("Chế độ khớp tìm kiếm không hợp lệ")
-        self.search_history_list = [
-            item for item in self.search_history_list if item["query"].lower() != query.lower()
-        ]
-        self.search_history_list.insert(0, {
-            "id": self._next_id("search_history"),
-            "query": query,
-            "match_mode": match_mode,
-            "searched_at": _now_timestamp(),
-        })
-        self.search_history_list = self.search_history_list[:20]
-        self._save()
-        return 1
-
-    def recent_searches(self, limit=10):
-        return [dict(item) for item in self.search_history_list[: int(limit)]]
-
-    def clear_search_history(self):
-        count = len(self.search_history_list)
-        self.search_history_list = []
-        self._save()
-        return count
-
-    def save_search_result(self, row, citation, note=""):
-        if not row:
-            raise ValueError("Không có kết quả để lưu.")
-        document_id = int(row["document_id"])
-        unit_id = int(row["entity_id"]) if row.get("entity_type") == "unit" else None
-        page_number = int(row.get("page_number") or 1)
-        excerpt = str(row.get("excerpt") or row.get("content") or "").strip()[:1000]
-        for existing in self.saved_results_list:
-            if (
-                existing["document_id"] == document_id
-                and existing.get("unit_id") == unit_id
-                and existing["page_number"] == page_number
-                and existing["citation"] == citation
-            ):
-                return 0
-        self.saved_results_list.insert(0, {
-            "id": self._next_id("saved_results"),
-            "document_id": document_id,
-            "unit_id": unit_id,
-            "page_number": page_number,
-            "citation": citation,
-            "excerpt": excerpt,
-            "note": note.strip(),
-            "created_at": _now_timestamp(),
-        })
-        self._save()
-        return 1
-
-    def saved_search_results(self):
-        rows = []
-        for item in self.saved_results_list:
-            doc = self.get_document(item["document_id"]) or {}
-            unit = self.get_unit(item.get("unit_id")) or {}
-            rows.append({
-                **item,
-                "title": doc.get("title", ""),
-                "document_number": doc.get("document_number", ""),
-                "source_path": doc.get("source_path", ""),
-                "article": unit.get("article"),
-                "clause": unit.get("clause"),
-                "point": unit.get("point"),
-                "content": unit.get("content"),
-            })
-        return rows
-
-    def remove_saved_search_result(self, saved_id):
-        before = len(self.saved_results_list)
-        self.saved_results_list = [item for item in self.saved_results_list if item["id"] != int(saved_id)]
-        removed = before - len(self.saved_results_list)
-        if removed:
-            self._save()
-        return removed

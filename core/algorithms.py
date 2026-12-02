@@ -1,6 +1,38 @@
 """Search and indexing algorithms implemented explicitly for TrafficLaw Library."""
 
 
+def merge_sort(items, key=None, reverse=False):
+    """Sort a list using the O(n log n) divide-and-conquer Merge Sort algorithm."""
+    items = list(items)
+    if len(items) <= 1:
+        return items
+
+    mid = len(items) // 2
+    left = merge_sort(items[:mid], key=key, reverse=reverse)
+    right = merge_sort(items[mid:], key=key, reverse=reverse)
+    return _merge(left, right, key=key, reverse=reverse)
+
+
+def _merge(left, right, key=None, reverse=False):
+    """Merge two sorted sub-lists into one sorted list."""
+    merged = []
+    i = 0
+    j = 0
+    while i < len(left) and j < len(right):
+        left_val = key(left[i]) if key else left[i]
+        right_val = key(right[j]) if key else right[j]
+        take_left = (left_val >= right_val) if reverse else (left_val <= right_val)
+        if take_left:
+            merged.append(left[i])
+            i += 1
+        else:
+            merged.append(right[j])
+            j += 1
+    merged.extend(left[i:])
+    merged.extend(right[j:])
+    return merged
+
+
 def binary_search_by_id(sorted_records, target_id):
     """Find a record by integer 'id' in an ascending ID-sorted list in O(log n) time."""
     if target_id is None:
