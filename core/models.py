@@ -21,6 +21,7 @@ class DocumentRecord:
 
     @classmethod
     def from_row(cls, row):
+        """Create a DocumentRecord instance from a dictionary row."""
         return cls(
             id=row["id"],
             title=row["title"],
@@ -45,6 +46,7 @@ class LegalUnitRecord:
 
     @classmethod
     def from_row(cls, row):
+        """Create a DocumentRecord instance from a dictionary row."""
         return cls(
             id=row["id"],
             document_id=row["document_id"],

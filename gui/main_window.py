@@ -1,13 +1,9 @@
 """Main Tkinter presentation layer for reading and searching Vietnamese traffic law documents."""
-import logging
-import os
-from pathlib import Path
 import re
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import messagebox, ttk
 
-from config import APP_VERSION, BASE_DIR, DOCS_DIR
-from core.document_parser import extract_text_file
+from config import APP_VERSION
 from core.models import DocumentRecord, LegalUnitRecord
 from core.simple_query import SCENARIOS, resolve_simple_query
 
@@ -65,6 +61,7 @@ class MainWindow(ttk.Frame):
     """Modular Tkinter UI frame delegating data and search operations to LibraryStore."""
 
     def __init__(self, master, library):
+        """Initialize the main window frame, state attributes, layout, and dashboard."""
         super().__init__(master)
         self.master = master
         self.library = library
@@ -72,11 +69,7 @@ class MainWindow(ttk.Frame):
         self.reader_path = None
         self.reader_page = 0
         self.reader_font_size = 11
-        self.font_scale = 1.0
-        self.reading_font_size = 10
-        self.reading_text_widgets = []
         self.selected_structure_unit = None
-        self.reading_size_label = None
         self.page_label = None
         self.reader_text = None
         self.search_entry = None
@@ -99,6 +92,7 @@ class MainWindow(ttk.Frame):
     # ------------------------------------------------------------------
 
     def _build_layout(self):
+        """Create the fixed left sidebar and scrollable main content canvas."""
         self.sidebar = tk.Frame(self, bg=NAVY, width=232)
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
@@ -119,23 +113,14 @@ class MainWindow(ttk.Frame):
         self.content_canvas.bind("<Configure>", lambda e: self.content_canvas.itemconfigure(self.content_window, width=e.width))
 
     def _bind_shortcuts(self):
+        """Bind mousewheel scrolling and Ctrl+F search shortcut."""
         self.master.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
         self.master.bind_all("<Button-4>", self._on_mousewheel, add="+")
         self.master.bind_all("<Button-5>", self._on_mousewheel, add="+")
         self.master.bind_all("<Control-f>", lambda event: self.show_search())
-        self.master.bind_all("<Control-plus>", lambda event: self._change_font_scale(1.1))
-        self.master.bind_all("<Control-equal>", lambda event: self._change_font_scale(1.1))
-        self.master.bind_all("<Control-minus>", lambda event: self._change_font_scale(0.9))
-
-    def _change_font_scale(self, scale):
-        self.font_scale = max(0.9, min(1.3, self.font_scale * scale))
-        try:
-            self.master.tk.call("tk", "scaling", 1.333333 * self.font_scale)
-        except tk.TclError:
-            pass
-        messagebox.showinfo("Chế độ chữ", f"Kích thước giao diện: {int(self.font_scale * 100)}%.", parent=self)
 
     def _on_mousewheel(self, event):
+        """Scroll the nearest Canvas widget under the mouse pointer."""
         try:
             widget = self.winfo_containing(event.x_root, event.y_root)
             target = None
@@ -155,6 +140,7 @@ class MainWindow(ttk.Frame):
 
     @staticmethod
     def _wheel_direction(event):
+        """Convert mousewheel event delta/button into -1 (up) or 1 (down)."""
         if getattr(event, "num", None) == 4:
             return -1
         if getattr(event, "num", None) == 5:
@@ -163,6 +149,7 @@ class MainWindow(ttk.Frame):
         return (-1 if delta > 0 else 1) if delta else 0
 
     def _add_nav_button(self, icon, label, command, pady=2, btn_pady=13):
+        """Create and pack a styled navigation button in the sidebar."""
         tk.Button(
             self.sidebar,
             text=f"  {icon}    {label}",
@@ -181,6 +168,7 @@ class MainWindow(ttk.Frame):
         ).pack(fill="x", padx=10, pady=pady)
 
     def _build_sidebar(self):
+        """Populate the sidebar with navigation buttons and version footer."""
         tk.Label(self.sidebar, text="◈  TRAFFICLAW", bg=NAVY, fg="white", font=("Segoe UI", 17, "bold")).pack(
             anchor="w", padx=22, pady=(26, 2)
         )
@@ -191,28 +179,23 @@ class MainWindow(ttk.Frame):
             ("⌂", "Trang tra cứu", self.show_dashboard),
             ("▣", "Chủ đề thường gặp", self.show_wiki),
             ("⌕", "Tìm theo từ khóa", self.show_search),
-            ("★", "Kết quả đã lưu", self.show_saved_results),
-            ("▤", "Văn bản pháp luật", self.show_library),
             ("☷", "Cấu trúc Điều – Khoản – Điểm", self.show_structure),
         ]
         for icon, label, cmd in nav_items:
             self._add_nav_button(icon, label, cmd)
 
-        tk.Frame(self.sidebar, bg="#385071", height=1).pack(fill="x", padx=18, pady=18)
-        tk.Label(self.sidebar, text="TRỢ GIÚP", bg=NAVY, fg="#91A8C8", font=("Segoe UI", 8, "bold")).pack(
-            anchor="w", padx=23, pady=(0, 8)
-        )
-        self._add_nav_button("?", "Hướng dẫn sử dụng", self.show_help, pady=0, btn_pady=12)
         tk.Frame(self.sidebar, bg=NAVY).pack(fill="both", expand=True)
         tk.Label(
             self.sidebar, text=f"TRAFFICLAW LIBRARY  •  v{APP_VERSION}", bg=NAVY, fg="#91A8C8", font=("Segoe UI", 8)
         ).pack(anchor="w", padx=20, pady=18)
 
     def clear(self):
+        """Destroy all widgets currently displayed in the main content area."""
         for widget in self.main.winfo_children():
             widget.destroy()
 
     def topbar(self, title, subtitle=""):
+        """Render the page title, subtitle, and local library status indicator."""
         bar = tk.Frame(self.main, bg=BG)
         bar.pack(fill="x", padx=30, pady=(24, 18))
         left = tk.Frame(bar, bg=BG)
@@ -225,10 +208,12 @@ class MainWindow(ttk.Frame):
         )
 
     def panel(self, parent=None):
+        """Create a styled white card frame with a subtle border."""
         return tk.Frame(parent or self.main, bg="white", highlightbackground="#E4EAF2", highlightthickness=1)
 
     @staticmethod
     def _create_scrollable_frame(box, padx=12):
+        """Create a vertically scrollable inner frame inside a container."""
         canvas = tk.Canvas(box, bg="white", highlightthickness=0)
         scrollbar = ttk.Scrollbar(box, orient="vertical", command=canvas.yview)
         inner = tk.Frame(canvas, bg="white")
@@ -244,6 +229,7 @@ class MainWindow(ttk.Frame):
     # ------------------------------------------------------------------
 
     def show_dashboard(self):
+        """Render the home dashboard with hero search, stats, and topic shortcuts."""
         self.clear()
         self.topbar("Tra cứu luật giao thông", "Đọc văn bản pháp luật, tìm nhanh quy định và xem đúng trang nguồn.")
         wrap = tk.Frame(self.main, bg=BG)
@@ -258,6 +244,7 @@ class MainWindow(ttk.Frame):
         self._build_dashboard_actions(lower)
 
     def _build_dashboard_hero(self, wrap):
+        """Build the main search banner and quick situation buttons on the dashboard."""
         hero = tk.Frame(wrap, bg=NAVY2)
         hero.pack(fill="x", pady=(0, 18))
         tk.Label(
@@ -306,6 +293,7 @@ class MainWindow(ttk.Frame):
             quick.columnconfigure(column, weight=1)
 
     def _build_dashboard_stats(self, wrap):
+        """Display summary counts for documents, legal units, and topics."""
         counts = self.library.counts()
         stats = tk.Frame(wrap, bg=BG)
         stats.pack(fill="x", pady=(0, 20))
@@ -323,6 +311,7 @@ class MainWindow(ttk.Frame):
             tk.Label(card, text=sub, bg="white", fg="#9AA7B8", font=("Segoe UI", 8)).pack(anchor="w", padx=17, pady=(0, 13))
 
     def _build_dashboard_topics(self, parent):
+        """Display clickable common traffic law topic buttons on the dashboard."""
         left = self.panel(parent)
         left.pack(side="left", fill="both", expand=True, padx=(0, 12))
         tk.Label(left, text="Tra cứu theo chủ đề", bg="white", fg=TEXT, font=("Segoe UI", 13, "bold")).pack(
@@ -350,14 +339,15 @@ class MainWindow(ttk.Frame):
         grid.columnconfigure(1, weight=1)
 
     def _build_dashboard_actions(self, parent):
+        """Display quick navigation buttons for search and structure browsing."""
         right = self.panel(parent)
         right.pack(side="left", fill="both", expand=True)
-        tk.Label(right, text="Đọc và nạp văn bản", bg="white", fg=TEXT, font=("Segoe UI", 13, "bold")).pack(
+        tk.Label(right, text="Tra cứu & duyệt văn bản", bg="white", fg=TEXT, font=("Segoe UI", 13, "bold")).pack(
             anchor="w", padx=18, pady=(16, 8)
         )
         tk.Label(
             right,
-            text="Thêm tệp văn bản (.txt) vào thư viện hoặc mở ngay văn bản hiện có để đọc từng trang.",
+            text="Tìm nhanh quy định theo từ khóa hoặc duyệt cấu trúc Chương – Điều – Khoản – Điểm của văn bản.",
             bg="white",
             fg=MUTED,
             wraplength=330,
@@ -366,208 +356,15 @@ class MainWindow(ttk.Frame):
         ).pack(anchor="w", padx=18, pady=5)
         btn_row = tk.Frame(right, bg="white")
         btn_row.pack(anchor="w", padx=18, pady=12)
-        ttk.Button(btn_row, text="＋  Nhập văn bản (.txt)", command=self.import_document).pack(side="left")
-        ttk.Button(btn_row, text="Mở danh sách văn bản", command=self.show_library).pack(side="left", padx=(8, 0))
-
-        tk.Label(right, text="Tra cứu gần đây", bg="white", fg=TEXT, font=("Segoe UI", 10, "bold")).pack(
-            anchor="w", padx=18, pady=(8, 4)
-        )
-        recent = self.library.recent_searches(4)
-        if not recent:
-            tk.Label(right, text="Chưa có tra cứu gần đây.", bg="white", fg=MUTED, font=("Segoe UI", 9)).pack(
-                anchor="w", padx=18, pady=(0, 10)
-            )
-            return
-        for item in recent:
-            ttk.Button(right, text=item["query"], command=lambda query=item["query"]: self.run_search(query)).pack(
-                anchor="w", fill="x", padx=18, pady=2
-            )
-
-    def show_saved_results(self):
-        self.clear()
-        self.topbar("Kết quả đã lưu", "Các trích dẫn và điều khoản bạn đã lưu để xem lại.")
-        toolbar = tk.Frame(self.main, bg=BG)
-        toolbar.pack(fill="x", padx=30, pady=(0, 10))
-        ttk.Button(toolbar, text="Làm mới", command=self.show_saved_results).pack(side="left")
-
-        box = self.panel()
-        box.pack(fill="both", expand=True, padx=30, pady=(0, 25))
-        rows = self.library.saved_search_results()
-        if not rows:
-            tk.Label(box, text="Chưa có kết quả nào được lưu.", bg="white", fg=MUTED, font=("Segoe UI", 11)).pack(
-                anchor="w", padx=20, pady=25
-            )
-            return
-        inner = self._create_scrollable_frame(box, padx=12)
-        for item in rows:
-            self._render_saved_result_card(inner, item)
-
-    def _render_saved_result_card(self, parent, item):
-        card = tk.Frame(parent, bg="#F7F9FC", highlightbackground="#E7EDF5", highlightthickness=1)
-        card.pack(fill="x", pady=6, padx=5)
-        tk.Label(
-            card, text=item["citation"], bg="#F7F9FC", fg=BLUE, font=("Segoe UI", 10, "bold"), wraplength=850, justify="left"
-        ).pack(anchor="w", padx=14, pady=(12, 4))
-        tk.Label(
-            card, text=item["excerpt"] or "", bg="#F7F9FC", fg="#536277", wraplength=850, justify="left", font=("Segoe UI", 9)
-        ).pack(anchor="w", padx=14, pady=(0, 8))
-        bottom = tk.Frame(card, bg="#F7F9FC")
-        bottom.pack(fill="x", padx=14, pady=(0, 12))
-
-        def copy_item(text=item["citation"] + "\n" + (item["excerpt"] or "")):
-            self.clipboard_clear()
-            self.clipboard_append(text)
-            messagebox.showinfo("Đã sao chép", "Đã sao chép kết quả và trích dẫn.", parent=self)
-
-        def remove_item(saved_id=item["id"]):
-            self.library.remove_saved_search_result(saved_id)
-            self.show_saved_results()
-
-        ttk.Button(bottom, text="Sao chép", command=copy_item).pack(side="right", padx=(8, 0))
-        ttk.Button(
-            bottom,
-            text="Xem trang",
-            command=lambda p=item["source_path"], pg=item["page_number"], t=item["title"], did=item["document_id"]: self.open_reader(
-                p, t, pg, document_id=did
-            ),
-        ).pack(side="right", padx=(8, 0))
-        ttk.Button(bottom, text="Xóa", command=remove_item).pack(side="right")
-
-    # ------------------------------------------------------------------
-    # Document Library & Import
-    # ------------------------------------------------------------------
-
-    def show_library(self):
-        self.clear()
-        self.topbar("Thư viện văn bản", "Quản lý và mở đọc các văn bản pháp luật dạng văn bản (.txt).")
-        toolbar = tk.Frame(self.main, bg=BG)
-        toolbar.pack(fill="x", padx=30, pady=(0, 6))
-        ttk.Button(toolbar, text="＋  Nhập văn bản (.txt)", command=self.import_document).pack(side="left")
-        ttk.Button(toolbar, text="⟳  Quét thư mục data/documents", command=self.sync_library_folder).pack(
-            side="left", padx=(8, 0)
-        )
-        ttk.Button(toolbar, text="Làm mới", command=self.show_library).pack(side="left", padx=8)
-
-        tk.Label(
-            self.main,
-            text="Chương trình chạy bằng Python chuẩn (không cần cài thư viện ngoài hay database). Nhấp đúp vào văn bản để đọc theo từng trang.",
-            bg=BG,
-            fg=MUTED,
-            font=("Segoe UI", 9),
-        ).pack(anchor="w", padx=30, pady=(0, 10))
-
-        box = self.panel()
-        box.pack(fill="both", expand=True, padx=30, pady=(0, 25))
-        docs = self.library.documents()
-        tree = self._build_library_table(box, docs)
-
-        ttk.Button(toolbar, text="−  Gỡ khỏi thư viện", command=lambda: self._remove_selected_document(tree, docs)).pack(
-            side="left", padx=8
-        )
-        ttk.Button(toolbar, text="Đọc văn bản", command=lambda: self._open_selected_document(tree, docs)).pack(side="left")
-        tree.bind("<Double-1>", lambda e: self._open_selected_document(tree, docs))
-        tk.Label(
-            box,
-            text="Nhấp đúp để đọc văn bản theo từng trang. Gỡ khỏi thư viện không xóa tệp nguồn trên máy.",
-            bg=BG,
-            fg=MUTED,
-            font=("Segoe UI", 9),
-        ).pack(anchor="w", padx=15, pady=(0, 10))
-
-    @staticmethod
-    def _build_library_table(box, docs):
-        cols = ("title", "number", "pages", "effective", "imported")
-        tree = ttk.Treeview(box, columns=cols, show="headings")
-        for col, label, width in [
-            ("title", "Tên văn bản", 340),
-            ("number", "Số hiệu", 145),
-            ("pages", "Trang", 65),
-            ("effective", "Hiệu lực", 120),
-            ("imported", "Ngày nhập", 135),
-        ]:
-            tree.heading(col, text=label)
-            tree.column(col, width=width, anchor="w")
-        tree.pack(fill="both", expand=True, padx=12, pady=12)
-        for doc in docs:
-            tree.insert(
-                "",
-                "end",
-                iid=str(doc["id"]),
-                values=(doc["title"], doc["document_number"], doc["page_count"], doc["effective_date"], doc["imported_at"]),
-            )
-        return tree
-
-    def _remove_selected_document(self, tree, docs):
-        selection = tree.selection()
-        if not selection:
-            messagebox.showwarning("Chưa chọn văn bản", "Hãy chọn một văn bản cần gỡ khỏi thư viện.", parent=self)
-            return
-        did = int(selection[0])
-        doc = next((item for item in docs if item["id"] == did), None)
-        if not doc:
-            return
-        doc_rec = DocumentRecord.from_row(doc)
-        confirmed = messagebox.askyesno(
-            "Gỡ văn bản khỏi thư viện",
-            f"Bạn muốn gỡ “{doc_rec.title}” khỏi thư viện?\n\nThao tác này chỉ xóa dữ liệu trong thư viện, KHÔNG xóa tệp .txt trên máy.",
-            parent=self,
-        )
-        if confirmed and self.library.delete_document(did):
-            self.show_library()
-
-    def _open_selected_document(self, tree, docs):
-        selection = tree.selection()
-        if not selection:
-            return
-        did = int(selection[0])
-        doc = next((item for item in docs if item["id"] == did), None)
-        if doc:
-            self.open_reader(doc["source_path"], doc["title"], 1, document_id=doc["id"])
-
-    def sync_library_folder(self):
-        try:
-            added = self.library.sync_documents_folder(DOCS_DIR)
-            msg = f"Đã nạp thêm {added} văn bản mới từ:\n{DOCS_DIR}" if added else f"Tất cả tệp .txt đã có trong thư viện:\n{DOCS_DIR}"
-            messagebox.showinfo("Đồng bộ thư mục", msg, parent=self)
-            self.show_library()
-        except Exception as exc:
-            logging.exception("Folder sync failed")
-            messagebox.showerror("Không thể đồng bộ thư mục", str(exc), parent=self)
-
-    def import_document(self):
-        path = filedialog.askopenfilename(
-            title="Chọn tệp văn bản (.txt)",
-            filetypes=[("Tệp văn bản (.txt)", "*.txt"), ("Tất cả tệp", "*.*")],
-        )
-        if not path:
-            return
-        try:
-            existing = self.library.find_document_by_path(path)
-            if existing and not messagebox.askyesno(
-                "Văn bản đã có trong thư viện",
-                f"Tệp này đã được nhập với tên '{existing['title']}'.\nBạn có muốn nhập thêm một bản ghi mới không?",
-                parent=self,
-            ):
-                return
-            result = self.library.import_text_file(path)
-            report = result["report"]
-            note = "\nKhông nhận diện được cấu trúc Điều/Khoản/Điểm; nội dung vẫn tìm được theo cấp trang." if result["units"] == 0 else ""
-            messagebox.showinfo(
-                "Nhập văn bản thành công",
-                f"Đã đọc {result['pages']} trang và nhận diện {result['units']} đơn vị pháp lý "
-                f"({report['articles']} điều, {report['clauses']} khoản, {report['points']} điểm).{note}",
-                parent=self,
-            )
-            self.show_library()
-        except Exception as exc:
-            logging.exception("Document import failed")
-            messagebox.showerror("Không thể nhập văn bản", str(exc), parent=self)
+        ttk.Button(btn_row, text="Tìm theo từ khóa", command=self.show_search).pack(side="left")
+        ttk.Button(btn_row, text="Duyệt cấu trúc văn bản", command=self.show_structure).pack(side="left", padx=(8, 0))
 
     # ------------------------------------------------------------------
     # Topics
     # ------------------------------------------------------------------
 
     def show_wiki(self):
+        """Render the filterable list of common traffic law topics."""
         self.clear()
         self.topbar("Chủ đề thường gặp", "Chọn một chủ đề để xem nhanh các điều khoản liên quan.")
         wrap = tk.Frame(self.main, bg=BG)
@@ -585,6 +382,7 @@ class MainWindow(ttk.Frame):
         ent.bind("<Return>", lambda e: self.filter_topics(ent.get(), holder))
 
     def filter_topics(self, query, holder):
+        """Filter displayed topic cards by the user's search text."""
         for widget in holder.winfo_children():
             widget.destroy()
         q = query.strip().lower()
@@ -594,6 +392,7 @@ class MainWindow(ttk.Frame):
         self.populate_topics(holder, topics)
 
     def populate_topics(self, holder, topics):
+        """Render topic cards inside the topics container."""
         if not topics:
             tk.Label(holder, text="Không tìm thấy chủ đề phù hợp.", bg=BG, fg=MUTED).pack(pady=30)
             return
@@ -617,6 +416,7 @@ class MainWindow(ttk.Frame):
             )
 
     def show_topic(self, topic_id, name):
+        """Display all legal units belonging to a selected topic."""
         self.clear()
         self.topbar(self.topic_vi(name), "Các nội dung pháp luật liên quan đến chủ đề này.")
         ttk.Button(self.main, text="←  Quay lại danh sách chủ đề", command=self.show_wiki).pack(anchor="w", padx=30, pady=(0, 12))
@@ -641,6 +441,7 @@ class MainWindow(ttk.Frame):
             self._render_topic_unit_card(inner, unit)
 
     def _render_topic_unit_card(self, parent, unit):
+        """Render a single legal unit card inside the topic detail view."""
         card = tk.Frame(parent, bg="#F7F9FC", highlightbackground="#E7EDF5", highlightthickness=1)
         card.pack(fill="x", pady=6, padx=5)
         ref = self._format_unit_location(unit) or unit["heading"] or "Trích đoạn văn bản"
@@ -680,6 +481,7 @@ class MainWindow(ttk.Frame):
 
     @staticmethod
     def _format_unit_location(row):
+        """Format Article, Clause, and Point into a readable citation string."""
         return " · ".join(
             value
             for value in [
@@ -692,22 +494,27 @@ class MainWindow(ttk.Frame):
 
     @staticmethod
     def topic_vi(name):
+        """Translate an internal topic key to its Vietnamese display label."""
         return TOPIC_LABELS_VI.get(name, name)
 
     @staticmethod
     def topic_description_vi(name):
+        """Return the Vietnamese description for a topic."""
         return TOPIC_DESCRIPTIONS_VI.get(name, "Các quy định pháp luật liên quan đến chủ đề này.")
 
     @staticmethod
     def role_vi(role):
+        """Translate an internal legal role key to Vietnamese."""
         return ROLE_LABELS_VI.get(role, "Quy định chung")
 
     @staticmethod
     def role_plain_vi(role):
+        """Return a plain-language Vietnamese explanation for a legal role."""
         return ROLE_DESCRIPTIONS_VI.get(role, "Đọc nguyên văn để nắm đầy đủ quy định.")
 
     @classmethod
     def build_citation(cls, row):
+        """Build a full Vietnamese legal citation string for a result row."""
         location = cls._format_unit_location(row)
         title = str(row.get("title") or "Văn bản pháp luật")
         number = str(row.get("document_number") or "Chưa có số hiệu")
@@ -724,6 +531,7 @@ class MainWindow(ttk.Frame):
     # ------------------------------------------------------------------
 
     def show_structure(self):
+        """Render the hierarchical Chapter/Article/Clause/Point structure explorer."""
         self.clear()
         self.topbar("Cấu trúc văn bản", "Duyệt và đọc văn bản theo thứ bậc Chương → Điều → Khoản → Điểm.")
         docs = self.library.documents()
@@ -736,7 +544,8 @@ class MainWindow(ttk.Frame):
         toolbar = tk.Frame(self.main, bg=BG)
         toolbar.pack(fill="x", padx=30, pady=(0, 12))
         tk.Label(toolbar, text="Chọn văn bản:", bg=BG, fg=TEXT, font=("Segoe UI", 10, "bold")).pack(side="left", padx=(0, 8))
-        labels = [f"{d['title']}  ({d['document_number'] or 'Chưa có số hiệu'})" for d in docs]
+        doc_records = [DocumentRecord.from_row(d) for d in docs]
+        labels = [f"{d.title}  ({d.document_number or 'Chưa có số hiệu'})" for d in doc_records]
         selected = tk.StringVar(value=labels[0])
         combo = ttk.Combobox(toolbar, textvariable=selected, values=labels, state="readonly", width=65)
         combo.pack(side="left", fill="x", expand=True)
@@ -747,6 +556,7 @@ class MainWindow(ttk.Frame):
         current = {"units": [], "lookup": {}}
 
         def reload_tree(event=None):
+            """Reload the Treeview hierarchy when the selected document changes."""
             did = docs[labels.index(selected.get())]["id"]
             units = self.library.document_units(did)
             current["units"] = units
@@ -754,6 +564,7 @@ class MainWindow(ttk.Frame):
             self._populate_structure_tree(tree, detail, units)
 
         def on_select(event=None):
+            """Display the selected unit's content and parent context in the detail pane."""
             selection = tree.selection()
             if not selection or not selection[0].startswith("u"):
                 return
@@ -764,6 +575,7 @@ class MainWindow(ttk.Frame):
             self.selected_structure_unit = unit
 
         def open_source(event=None):
+            """Open the page reader at the selected unit's starting page."""
             unit = self.selected_structure_unit
             if unit:
                 self.open_reader(unit["source_path"], unit["title"], unit["start_page"], document_id=unit["document_id"])
@@ -775,6 +587,7 @@ class MainWindow(ttk.Frame):
         reload_tree()
 
     def _build_structure_panes(self, body):
+        """Create the left Treeview pane and right detail Text pane."""
         left = self.panel(body)
         left.pack(side="left", fill="both", expand=True, padx=(0, 10))
         right = self.panel(body)
@@ -796,12 +609,14 @@ class MainWindow(ttk.Frame):
 
     @staticmethod
     def _set_text_widget(widget, content):
+        """Replace the contents of a read-only Text widget safely."""
         widget.configure(state="normal")
         widget.delete("1.0", "end")
         widget.insert("1.0", content)
         widget.configure(state="disabled")
 
     def _populate_structure_tree(self, tree, detail, units):
+        """Insert Article, Clause, and Point nodes into the structure Treeview."""
         for item in tree.get_children():
             tree.delete(item)
         chapters, articles, clauses = {}, {}, {}
@@ -826,6 +641,7 @@ class MainWindow(ttk.Frame):
 
     @classmethod
     def _format_structure_detail(cls, unit, siblings):
+        """Format a unit's parent context, content, and source page metadata."""
         unit_rec = LegalUnitRecord.from_row(unit)
         context = []
         if unit_rec.unit_type in ("clause", "point"):
@@ -851,6 +667,7 @@ class MainWindow(ttk.Frame):
     # ------------------------------------------------------------------
 
     def show_search(self, initial_query=""):
+        """Render the keyword and filter search screen."""
         self.clear()
         self.topbar("Tìm theo từ khóa", "Nhập từ khóa hoặc trích dẫn (ví dụ: Điều 11 khoản 4 điểm c) để tìm nhanh trong văn bản.")
         wrap = tk.Frame(self.main, bg=BG)
@@ -862,14 +679,17 @@ class MainWindow(ttk.Frame):
         tk.Label(self.results, text="Nhập từ khóa hoặc chọn bộ lọc để bắt đầu tra cứu.", bg=BG, fg=MUTED).pack(anchor="w", pady=15)
 
     def run_search(self, query):
+        """Switch to the search screen and immediately execute a query."""
         self.show_search(query)
         self.perform_search()
 
     def run_situation(self, scenario):
+        """Switch to the search screen and run a predefined citizen scenario."""
         self.show_search(scenario["search_query"])
         self.perform_search()
 
     def _build_query_box(self, wrap, initial_query):
+        """Build the search input bar and scenario explanation banner."""
         query_panel = self.panel(wrap)
         query_panel.pack(fill="x", pady=(0, 10))
         tk.Label(query_panel, text="Nội dung cần tìm", bg="white", fg=TEXT, font=("Segoe UI", 10, "bold")).pack(
@@ -886,6 +706,7 @@ class MainWindow(ttk.Frame):
         self.simple_situation = tk.Frame(query_panel, bg="#EDF4FF")
 
     def _build_filter_panel(self, wrap):
+        """Build the collapsible advanced filter panel."""
         advanced = tk.Frame(wrap, bg=BG)
         advanced.pack(fill="x")
         toggle_btn = ttk.Button(advanced, text="Tùy chọn lọc  ▾")
@@ -893,6 +714,7 @@ class MainWindow(ttk.Frame):
         filters = self.panel(advanced)
 
         def toggle_filters():
+            """Show or hide the advanced search filter panel."""
             if filters.winfo_manager():
                 filters.pack_forget()
                 toggle_btn.config(text="Tùy chọn lọc  ▾")
@@ -910,6 +732,7 @@ class MainWindow(ttk.Frame):
         ttk.Button(option_row, text="Xóa bộ lọc", command=self.reset_search_filters).pack(side="right")
 
     def _populate_filter_combos(self, filters):
+        """Populate document, topic, unit type, role, and match-mode comboboxes."""
         self.search_doc_options = {"Tất cả văn bản": None}
         for d in self.library.documents():
             base = f"{d['title']} · {d['document_number'] or 'Chưa có số hiệu'}"
@@ -946,6 +769,7 @@ class MainWindow(ttk.Frame):
             filters.grid_columnconfigure(c, weight=1)
 
     def reset_search_filters(self):
+        """Reset all search filters and clear the search input."""
         defaults = {
             "Văn bản": "Tất cả văn bản",
             "Chủ đề": "Tất cả chủ đề",
@@ -962,18 +786,8 @@ class MainWindow(ttk.Frame):
             anchor="w", pady=15
         )
 
-    def _adjust_reading_font(self, delta):
-        self.reading_font_size = max(9, min(16, self.reading_font_size + delta))
-        for reading in self.reading_text_widgets:
-            widget = reading["widget"]
-            widget.configure(font=("Segoe UI", self.reading_font_size))
-            if not reading["expanded"]:
-                height = round(reading["preview_height"] * self.reading_font_size / 10)
-                widget.configure(height=max(reading["preview_height"], min(18, height)))
-        if self.reading_size_label:
-            self.reading_size_label.config(text=f"{self.reading_font_size} pt")
-
     def _highlight_reading_terms(self, widget):
+        """Highlight matched query terms inside a result Text widget."""
         terms = sorted(
             {term for term in re.findall(r"\w+", self._result_highlight_query, flags=re.UNICODE) if len(term) > 1},
             key=len,
@@ -991,6 +805,7 @@ class MainWindow(ttk.Frame):
                 start = end
 
     def _resolve_search_scenario(self, original_query):
+        """Map plain-language citizen input to a matching scenario query."""
         scenario = resolve_simple_query(original_query)
         if not scenario:
             if self.simple_situation:
@@ -1017,6 +832,7 @@ class MainWindow(ttk.Frame):
         return scenario["search_query"]
 
     def _collect_search_filters(self):
+        """Read current filter combobox selections into a dictionary."""
         return {
             "document_id": self.search_doc_options.get(self.search_combo_vars["Văn bản"].get()),
             "topic_id": self.search_topic_options.get(self.search_combo_vars["Chủ đề"].get()),
@@ -1028,6 +844,7 @@ class MainWindow(ttk.Frame):
         }
 
     def perform_search(self):
+        """Execute advanced search and render result cards or empty state."""
         original_query = self.search_entry.get().strip()
         query = self._resolve_search_scenario(original_query)
         filters = self._collect_search_filters()
@@ -1035,7 +852,6 @@ class MainWindow(ttk.Frame):
 
         for widget in self.results.winfo_children():
             widget.destroy()
-        self.reading_text_widgets = []
         self._result_highlight_query = f"{original_query} {query}".strip()
 
         if not query and not has_filter:
@@ -1045,8 +861,6 @@ class MainWindow(ttk.Frame):
             return
 
         rows = self.library.search_advanced(query=query, limit=100, **filters)
-        if query:
-            self.library.add_search_history(query, filters["match_mode"])
 
         tk.Label(
             self.results,
@@ -1059,11 +873,11 @@ class MainWindow(ttk.Frame):
         if not rows:
             self._render_empty_search_state()
             return
-        self._render_reading_controls()
         for row in rows:
             self._render_search_result_card(row)
 
     def _render_empty_search_state(self):
+        """Display a helpful message when no search results are found."""
         empty = tk.Frame(self.results, bg="#FFF8E8", highlightbackground="#ECDDAF", highlightthickness=1)
         empty.pack(fill="x", pady=10)
         tk.Label(empty, text="Chưa tìm thấy nội dung phù hợp", bg="#FFF8E8", fg="#805A16", font=("Segoe UI", 11, "bold")).pack(
@@ -1078,18 +892,8 @@ class MainWindow(ttk.Frame):
         ).pack(anchor="w", padx=16, pady=(0, 4))
         ttk.Button(empty, text="Mở chủ đề thường gặp", command=self.show_wiki).pack(anchor="w", padx=16, pady=(4, 14))
 
-    def _render_reading_controls(self):
-        controls = tk.Frame(self.results, bg=BG)
-        controls.pack(fill="x", pady=(0, 8))
-        tk.Label(controls, text="Cỡ chữ nội dung", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 8))
-        ttk.Button(controls, text="A−", width=4, command=lambda: self._adjust_reading_font(-1)).pack(side="left")
-        self.reading_size_label = tk.Label(
-            controls, text=f"{self.reading_font_size} pt", bg=BG, fg=TEXT, width=6, font=("Segoe UI", 9)
-        )
-        self.reading_size_label.pack(side="left")
-        ttk.Button(controls, text="A+", width=4, command=lambda: self._adjust_reading_font(1)).pack(side="left")
-
     def _render_search_result_card(self, row):
+        """Render a single search result card with metadata and text."""
         card = self.panel(self.results)
         card.pack(fill="x", pady=5)
         location = self._format_unit_location(row) or (
@@ -1124,6 +928,7 @@ class MainWindow(ttk.Frame):
         self._render_result_card_footer(card, row)
 
     def _render_result_text_box(self, card, source_text):
+        """Render the preview text box and expand/collapse toggle button."""
         preview_limit = 800
         box = tk.Frame(card, bg="#F5F8FC", highlightbackground="#DCE5F0", highlightthickness=1)
         box.pack(fill="x", padx=14, pady=(9, 0))
@@ -1137,7 +942,7 @@ class MainWindow(ttk.Frame):
 
         reader = tk.Text(
             frame, height=preview_height, wrap="word", bg="#F5F8FC", fg="#25364D", relief="flat", borderwidth=0,
-            font=("Segoe UI", self.reading_font_size), padx=0, pady=0,
+            font=("Segoe UI", 10), padx=0, pady=0,
         )
         reader.pack(side="left", fill="both", expand=True)
         scrollbar = ttk.Scrollbar(frame, orient="vertical", command=reader.yview)
@@ -1146,7 +951,6 @@ class MainWindow(ttk.Frame):
         self._highlight_reading_terms(reader)
         reader.configure(state="disabled")
         state = {"widget": reader, "preview_height": preview_height, "expanded": False}
-        self.reading_text_widgets.append(state)
 
         if len(source_text) > preview_limit:
             btn = ttk.Button(box, text="Xem toàn bộ nội dung")
@@ -1154,6 +958,7 @@ class MainWindow(ttk.Frame):
             btn.pack(anchor="w", padx=8, pady=(0, 7))
 
     def _toggle_result_excerpt(self, full_text, limit, reader, scrollbar, state, button):
+        """Expand or collapse a long legal provision in a result card."""
         state["expanded"] = not state["expanded"]
         reader.configure(state="normal")
         reader.delete("1.0", "end")
@@ -1168,6 +973,7 @@ class MainWindow(ttk.Frame):
         button.config(text="Thu gọn" if state["expanded"] else "Xem toàn bộ nội dung")
 
     def _render_result_card_footer(self, card, row):
+        """Render citation text, copy button, and open-page button."""
         citation = self.build_citation(row)
         tk.Label(card, text="Trích dẫn: " + citation, bg="#F3F6FA", fg="#536277", wraplength=930, justify="left", font=("Segoe UI", 8)).pack(
             anchor="w", padx=14, pady=(6, 0)
@@ -1176,17 +982,12 @@ class MainWindow(ttk.Frame):
         bottom.pack(fill="x", padx=12, pady=(4, 10))
 
         def copy_citation(text=citation):
+            """Copy the formatted legal citation to the system clipboard."""
             self.clipboard_clear()
             self.clipboard_append(text)
             messagebox.showinfo("Đã sao chép", "Đã sao chép trích dẫn vào clipboard.", parent=self)
 
-        def save_result(item=row, text=citation):
-            count = self.library.save_search_result(item, text)
-            msg = "Kết quả đã được lưu trong mục “Kết quả đã lưu”." if count else "Kết quả này đã có trong mục đã lưu."
-            messagebox.showinfo("Lưu kết quả", msg, parent=self)
-
         ttk.Button(bottom, text="Sao chép trích dẫn", command=copy_citation).pack(side="right", padx=(8, 0))
-        ttk.Button(bottom, text="Lưu kết quả", command=save_result).pack(side="right", padx=(8, 0))
         ttk.Button(
             bottom,
             text="Mở vị trí trang",
@@ -1200,23 +1001,25 @@ class MainWindow(ttk.Frame):
     # ------------------------------------------------------------------
 
     def open_reader(self, path, title, page=1, document_id=None):
-        pages, source_file = self._load_reader_pages(path, title, document_id)
+        """Open the pure-Tkinter page-by-page document reader."""
+        pages = self._load_reader_pages(path, title, document_id)
         if pages is None:
             return
         self.reader_pages = pages
-        self.reader_path = str(source_file) if source_file else path
         self.reader_page = max(0, min(int(page or 1) - 1, len(self.reader_pages) - 1))
-        self.reader_font_size = max(10, self.reading_font_size)
 
         self.clear()
         self.topbar("Trình đọc văn bản theo trang", title)
-        self._build_reader_toolbar(source_file)
+        toolbar = tk.Frame(self.main, bg="white", highlightbackground="#E4EAF2", highlightthickness=1)
+        toolbar.pack(fill="x", padx=30, pady=(0, 12))
+        ttk.Button(toolbar, text="‹ Trang trước", command=lambda: self.change_page(-1)).pack(side="left", padx=6, pady=7)
+        self.page_label = tk.Label(toolbar, text="", bg="white", fg=TEXT, font=("Segoe UI", 9))
+        self.page_label.pack(side="left", padx=10)
+        ttk.Button(toolbar, text="Trang sau ›", command=lambda: self.change_page(1)).pack(side="left", padx=6)
 
         area = self.panel(self.main)
         area.pack(fill="both", expand=True, padx=30, pady=(0, 24))
-        self.reader_text = tk.Text(
-            area, wrap="word", bg="white", fg=TEXT, relief="flat", font=("Segoe UI", self.reader_font_size), padx=20, pady=16
-        )
+        self.reader_text = tk.Text(area, wrap="word", bg="white", fg=TEXT, relief="flat", font=("Segoe UI", 10), padx=20, pady=16)
         sy = ttk.Scrollbar(area, orient="vertical", command=self.reader_text.yview)
         self.reader_text.configure(yscrollcommand=sy.set)
         self.reader_text.pack(side="left", fill="both", expand=True)
@@ -1224,6 +1027,7 @@ class MainWindow(ttk.Frame):
         self.render_page()
 
     def _load_reader_pages(self, path, title, document_id):
+        """Load document pages strictly from the JSON library store."""
         pages_rows = self.library.document_pages_with_metadata(document_id) if document_id is not None else []
         if not pages_rows and path:
             existing = self.library.find_document_by_path(path)
@@ -1233,147 +1037,22 @@ class MainWindow(ttk.Frame):
             matched_doc = next((d for d in self.library.documents() if d["title"] == title), None)
             if matched_doc:
                 pages_rows = self.library.document_pages_with_metadata(matched_doc["id"])
-
-        source_file = self._resolve_source_file(path)
         if pages_rows:
-            return [row["content"] for row in pages_rows], source_file
-        if source_file and source_file.is_file():
-            try:
-                return extract_text_file(source_file), source_file
-            except Exception as exc:
-                messagebox.showerror("Lỗi đọc văn bản", str(exc), parent=self)
-                return None, None
-        messagebox.showerror("Không tìm thấy nội dung", "Không tìm thấy dữ liệu trang hoặc tệp nguồn.", parent=self)
-        return None, None
-
-    def _build_reader_toolbar(self, source_file):
-        toolbar = tk.Frame(self.main, bg="white", highlightbackground="#E4EAF2", highlightthickness=1)
-        toolbar.pack(fill="x", padx=30, pady=(0, 12))
-        ttk.Button(toolbar, text="‹ Trang trước", command=lambda: self.change_page(-1)).pack(side="left", padx=6, pady=7)
-        self.page_label = tk.Label(toolbar, text="", bg="white", fg=TEXT, font=("Segoe UI", 9))
-        self.page_label.pack(side="left", padx=10)
-        ttk.Button(toolbar, text="Trang sau ›", command=lambda: self.change_page(1)).pack(side="left", padx=6)
-        if source_file and source_file.is_file():
-            ttk.Button(toolbar, text="Mở tệp gốc ngoài", command=lambda p=source_file: self._open_external_file(p)).pack(
-                side="right", padx=6
-            )
-        ttk.Button(toolbar, text="A−", width=4, command=lambda: self.zoom(-1)).pack(side="right", padx=4)
-        ttk.Button(toolbar, text="A+", width=4, command=lambda: self.zoom(1)).pack(side="right", padx=4)
-        ttk.Button(toolbar, text="100%", command=self.reset_zoom).pack(side="right", padx=4)
-
-    @staticmethod
-    def _resolve_source_file(path):
-        if not path:
-            return None
-        candidate = Path(str(path)).expanduser()
-        return (BASE_DIR / candidate).resolve() if not candidate.is_absolute() else candidate
-
-    def _open_external_file(self, path):
-        try:
-            target = self._resolve_source_file(path)
-            if hasattr(os, "startfile"):
-                os.startfile(str(target))
-            else:
-                import webbrowser
-                webbrowser.open(target.resolve().as_uri())
-        except Exception as exc:
-            messagebox.showerror("Không mở được tệp", str(exc), parent=self)
+            return [row["content"] for row in pages_rows]
+        messagebox.showerror("Không tìm thấy nội dung", "Không tìm thấy dữ liệu trang trong thư viện JSON.", parent=self)
+        return None
 
     def render_page(self):
+        """Display the current page text and update the page counter label."""
         if not self.reader_pages or not self.reader_text:
             return
-        content = self.reader_pages[self.reader_page]
-        self.reader_text.configure(font=("Segoe UI", self.reader_font_size))
-        self._set_text_widget(self.reader_text, content or "(Trang trống)")
+        self._set_text_widget(self.reader_text, self.reader_pages[self.reader_page] or "(Trang trống)")
         self.reader_text.yview_moveto(0)
         if self.page_label:
             self.page_label.config(text=f"Trang {self.reader_page + 1} / {len(self.reader_pages)}")
 
     def change_page(self, delta):
+        """Navigate forward or backward by delta pages in the reader."""
         if self.reader_pages:
             self.reader_page = max(0, min(len(self.reader_pages) - 1, self.reader_page + delta))
             self.render_page()
-
-    def zoom(self, delta):
-        step = 1 if delta > 0 else -1
-        self.reader_font_size = max(9, min(20, self.reader_font_size + step))
-        self.render_page()
-
-    def reset_zoom(self):
-        self.reader_font_size = 11
-        self.render_page()
-
-    # ------------------------------------------------------------------
-    # Help
-    # ------------------------------------------------------------------
-
-    def show_help(self):
-        self.clear()
-        self.topbar("Hướng dẫn sử dụng", "Đọc văn bản, tìm quy định bằng từ khóa thường ngày và duyệt cấu trúc Điều – Khoản – Điểm.")
-        wrap = tk.Frame(self.main, bg=BG)
-        wrap.pack(fill="both", expand=True, padx=30, pady=(0, 25))
-        self._build_help_steps(wrap)
-        self._build_help_examples(wrap)
-        self._build_help_notes(wrap)
-
-    def _build_help_steps(self, wrap):
-        intro = self.panel(wrap)
-        intro.pack(fill="x", pady=(0, 12))
-        tk.Label(intro, text="Tra cứu trong 3 bước", bg="white", fg=TEXT, font=("Segoe UI", 15, "bold")).pack(
-            anchor="w", padx=18, pady=(16, 4)
-        )
-        steps = [
-            ("1", "Tìm điều bạn đang thắc mắc", "Nhập hành vi bằng từ ngữ thường ngày, hoặc chọn tình huống gợi ý trên Trang tra cứu."),
-            ("2", "Đọc nội dung được tìm thấy", "Xem nguyên văn kèm trích dẫn Điều – Khoản – Điểm và số trang nguồn."),
-            ("3", "Đọc toàn văn theo trang", "Chọn “Mở vị trí trang” hoặc vào “Cấu trúc Điều – Khoản – Điểm” để xem đầy đủ ngữ cảnh."),
-        ]
-        for number, title, description in steps:
-            row = tk.Frame(intro, bg="white")
-            row.pack(fill="x", padx=18, pady=7)
-            tk.Label(row, text=number, bg="#EAF1FD", fg=BLUE, font=("Segoe UI", 11, "bold"), width=3, pady=5).pack(side="left", anchor="n")
-            detail = tk.Frame(row, bg="white")
-            detail.pack(side="left", fill="x", expand=True, padx=12)
-            tk.Label(detail, text=title, bg="white", fg=TEXT, font=("Segoe UI", 10, "bold")).pack(anchor="w")
-            tk.Label(detail, text=description, bg="white", fg=MUTED, font=("Segoe UI", 9), wraplength=850, justify="left").pack(
-                anchor="w", pady=(2, 0)
-            )
-        actions = tk.Frame(intro, bg="white")
-        actions.pack(fill="x", padx=18, pady=(10, 16))
-        ttk.Button(actions, text="Mở trang tra cứu", command=self.show_search).pack(side="left")
-        ttk.Button(actions, text="Mở danh sách văn bản", command=self.show_library).pack(side="left", padx=8)
-
-    def _build_help_examples(self, wrap):
-        examples = self.panel(wrap)
-        examples.pack(fill="x", pady=(0, 12))
-        tk.Label(examples, text="Thử một câu hỏi mẫu", bg="white", fg=TEXT, font=("Segoe UI", 11, "bold")).pack(
-            anchor="w", padx=18, pady=(14, 3)
-        )
-        row = tk.Frame(examples, bg="white")
-        row.pack(fill="x", padx=14, pady=(0, 12))
-        for index, scenario in enumerate(SCENARIOS[:4]):
-            ttk.Button(row, text=scenario["label"], command=lambda item=scenario: self.run_situation(item)).grid(
-                row=index // 2, column=index % 2, sticky="ew", padx=4, pady=4
-            )
-        row.columnconfigure(0, weight=1)
-        row.columnconfigure(1, weight=1)
-
-    def _build_help_notes(self, wrap):
-        notes = self.panel(wrap)
-        notes.pack(fill="x")
-        tk.Label(notes, text="Lưu ý sử dụng", bg="white", fg=TEXT, font=("Segoe UI", 10, "bold")).pack(
-            anchor="w", padx=18, pady=(13, 4)
-        )
-        for message in (
-            "Để thêm văn bản mới, chọn tệp .txt ở mục Văn bản pháp luật hoặc bỏ tệp vào thư mục data/documents rồi bấm Quét thư mục.",
-            "Ứng dụng chạy hoàn toàn bằng Python chuẩn (không cần cài thư viện ngoài hay database) và không thay thế tư vấn pháp lý chuyên môn.",
-        ):
-            tk.Label(notes, text="•  " + message, bg="white", fg=MUTED, font=("Segoe UI", 9), wraplength=900, justify="left").pack(
-                anchor="w", padx=18, pady=3
-            )
-        tk.Label(
-            notes,
-            text="Phím tắt: Ctrl+F mở tra cứu; Ctrl+Plus/Minus thay đổi kích thước giao diện.",
-            bg="white",
-            fg="#536277",
-            font=("Segoe UI", 9, "bold"),
-        ).pack(anchor="w", padx=18, pady=(8, 14))
