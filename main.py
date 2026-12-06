@@ -1,4 +1,4 @@
-"""Application entry point for TrafficLaw Library."""
+"""Application entry point for Traffic Legal Library."""
 import logging
 
 from config import BASE_DIR, ensure_directories

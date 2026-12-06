@@ -1,4 +1,4 @@
-"""Search and indexing algorithms implemented explicitly for TrafficLaw Library."""
+"""Search and indexing algorithms implemented explicitly for Traffic Legal Library."""
 
 
 def merge_sort(items, key=None, reverse=False):

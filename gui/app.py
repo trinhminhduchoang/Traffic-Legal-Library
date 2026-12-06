@@ -3,7 +3,7 @@ import logging
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from config import APP_NAME, APP_VERSION
+from config import APP_NAME
 from core.library_store import LibraryStore
 from gui.main_window import MainWindow
 
@@ -14,7 +14,7 @@ class TrafficLawApp(tk.Tk):
     def __init__(self):
         """Initialize the root Tk window, data store, and main interface."""
         super().__init__()
-        self.title(f"{APP_NAME} v{APP_VERSION} - Thư viện Luật Giao thông")
+        self.title(APP_NAME)
         self.report_callback_exception = self._report_callback_exception
         self.geometry("1280x820")
         self.minsize(1050, 680)

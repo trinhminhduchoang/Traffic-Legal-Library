@@ -1,4 +1,4 @@
-"""Data models (Enumerations and Records) for TrafficLaw Library."""
+"""Data models (Enumerations and Records) for Traffic Legal Library."""
 from dataclasses import dataclass
 from enum import Enum
 

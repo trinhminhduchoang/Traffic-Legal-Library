@@ -3,7 +3,6 @@ import re
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from config import APP_VERSION
 from core.models import DocumentRecord, LegalUnitRecord
 from core.simple_query import SCENARIOS, resolve_simple_query
 
@@ -168,8 +167,14 @@ class MainWindow(ttk.Frame):
         ).pack(fill="x", padx=10, pady=pady)
 
     def _build_sidebar(self):
-        """Populate the sidebar with navigation buttons and version footer."""
-        tk.Label(self.sidebar, text="◈  TRAFFICLAW", bg=NAVY, fg="white", font=("Segoe UI", 17, "bold")).pack(
+        """Populate the sidebar with navigation buttons and brand footer."""
+        tk.Label(
+            self.sidebar,
+            text="◈  Traffic Legal Library",
+            bg=NAVY,
+            fg="white",
+            font=("Segoe UI", 12, "bold"),
+        ).pack(
             anchor="w", padx=22, pady=(26, 2)
         )
         tk.Label(self.sidebar, text="TRA CỨU LUẬT DỄ HIỂU", bg=NAVY, fg="#AFC4E5", font=("Segoe UI", 8, "bold")).pack(
@@ -186,7 +191,7 @@ class MainWindow(ttk.Frame):
 
         tk.Frame(self.sidebar, bg=NAVY).pack(fill="both", expand=True)
         tk.Label(
-            self.sidebar, text=f"TRAFFICLAW LIBRARY  •  v{APP_VERSION}", bg=NAVY, fg="#91A8C8", font=("Segoe UI", 8)
+            self.sidebar, text="Traffic Legal Library", bg=NAVY, fg="#91A8C8", font=("Segoe UI", 8)
         ).pack(anchor="w", padx=20, pady=18)
 
     def clear(self):
